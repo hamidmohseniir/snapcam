@@ -7,7 +7,7 @@ using SnapCam.Windows.Services;
 
 namespace SnapCam.Windows.Views;
 
-public partial class MainPairingView : UserControl
+public partial class MainPairingView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
     private bool _torchOn;

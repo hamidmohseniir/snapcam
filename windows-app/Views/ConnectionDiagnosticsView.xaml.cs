@@ -5,7 +5,7 @@ using System.Windows.Threading;
 
 namespace SnapCam.Windows.Views;
 
-public partial class ConnectionDiagnosticsView : UserControl
+public partial class ConnectionDiagnosticsView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
     private readonly DispatcherTimer _timer;

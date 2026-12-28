@@ -5,7 +5,7 @@ using System.Windows.Controls;
 
 namespace SnapCam.Windows.Views;
 
-public partial class AboutView : UserControl
+public partial class AboutView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
     private readonly Action _openUpdaterModal;

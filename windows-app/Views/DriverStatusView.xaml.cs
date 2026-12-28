@@ -3,7 +3,7 @@ using System.Windows.Controls;
 
 namespace SnapCam.Windows.Views;
 
-public partial class DriverStatusView : UserControl
+public partial class DriverStatusView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
 

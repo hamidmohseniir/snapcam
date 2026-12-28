@@ -3,7 +3,7 @@ using System.Windows.Controls;
 
 namespace SnapCam.Windows.Views;
 
-public partial class VideoSettingsView : UserControl
+public partial class VideoSettingsView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
 
