@@ -82,7 +82,7 @@ public sealed class AppState : IDisposable
         {
             bgra = new byte[pixels * 4];
             var src = packet.Span;
-            for (long i = 0; i < pixels; i++)
+            for (int i = 0; i < pixels; i++)
             {
                 bgra[i * 4 + 0] = src[i * 3 + 0];
                 bgra[i * 4 + 1] = src[i * 3 + 1];

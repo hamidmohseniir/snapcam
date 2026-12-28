@@ -90,7 +90,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
 
     private void ModeTab_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button btn || btn.Tag is not string mode) return;
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not string mode) return;
         TabWifi.Style = (Style)FindResource(mode == "wifi" ? "MintButton" : "OutlineButton");
         TabUsb.Style = (Style)FindResource(mode == "usb" ? "MintButton" : "OutlineButton");
         TabInternet.Style = (Style)FindResource(mode == "internet" ? "MintButton" : "OutlineButton");

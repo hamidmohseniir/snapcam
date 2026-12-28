@@ -50,16 +50,16 @@ public partial class MainWindow : Window
         if (_state.IsPhoneConnected)
         {
             ConnectionPill.Style = (Style)FindResource("ConnectedPill");
-            ConnectionDot.Fill = (Brush)FindResource("StatusConnectedBrush");
+            ConnectionDot.Fill = (System.Windows.Media.Brush)FindResource("StatusConnectedBrush");
             ConnectionPillText.Text = "متصل — پخش زنده";
-            ConnectionPillText.Foreground = (Brush)FindResource("EmeraldDeepBrush");
+            ConnectionPillText.Foreground = (System.Windows.Media.Brush)FindResource("EmeraldDeepBrush");
         }
         else
         {
             ConnectionPill.Style = (Style)FindResource("WaitingPill");
-            ConnectionDot.Fill = (Brush)FindResource("StatusWaitingBrush");
+            ConnectionDot.Fill = (System.Windows.Media.Brush)FindResource("StatusWaitingBrush");
             ConnectionPillText.Text = "آماده برای اتصال";
-            ConnectionPillText.Foreground = (Brush)FindResource("StatusWaitingBrush");
+            ConnectionPillText.Foreground = (System.Windows.Media.Brush)FindResource("StatusWaitingBrush");
         }
     }
 
