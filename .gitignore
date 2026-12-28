@@ -1,0 +1,59 @@
+# Secrets and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+local.properties
+secrets.*
+credentials.*
+
+# Android / Gradle
+.gradle/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+
+# .NET / Visual Studio
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+TestResults/
+
+# Native / CMake
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+*.dll
+*.exe
+*.lib
+*.exp
+*.pdb
+
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local artifacts
+*.log
+*.tmp
+*.zip
