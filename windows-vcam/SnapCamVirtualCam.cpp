@@ -1,6 +1,5 @@
-#include "SnapCamVirtualCam.h"
-
 #include <initguid.h>
+#include "SnapCamVirtualCam.h"
 #include <olectl.h>
 #include <strsafe.h>
 #include <algorithm>
