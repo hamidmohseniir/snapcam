@@ -1,0 +1,75 @@
+name: Build SnapCam Windows Release
+
+on:
+  push:
+    tags: [ 'windows-v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Configure and build DirectShow Virtual Camera DLL (x64)
+        run: |
+          cmake -S windows-vcam -B build-vcam-x64 -A x64
+          cmake --build build-vcam-x64 --config Release
+
+      - name: Publish Windows WPF Receiver App (.NET 8, win-x64)
+        run: |
+          dotnet publish windows-app/SnapCam.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=false `
+            -o publish/win-x64
+
+      - name: Assemble release bundle and windows-SHA256SUMS.txt
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $bundleDir = "dist/snapcam-windows-v$version"
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+
+          Copy-Item -Recurse -Force publish/win-x64/* $bundleDir/
+          Copy-Item -Force build-vcam-x64/Release/SnapCamVirtualCam.dll $bundleDir/
+          Copy-Item -Force windows-build/install-vcam.bat $bundleDir/
+          Copy-Item -Force windows-build/uninstall-vcam.bat $bundleDir/
+          Copy-Item -Force README.md, CHANGELOG.md, docs/windows-v1.0.0-release-notes.md, VERSION $bundleDir/
+
+          $zipName = "snapcam-windows-v$version.zip"
+          Compress-Archive -Path "$bundleDir/*" -DestinationPath "dist/$zipName" -Force
+
+          $hash = (Get-FileHash -Path "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath "dist/windows-SHA256SUMS.txt" -Encoding ascii -NoNewline
+          Write-Host "Packaged dist/$zipName (SHA256: $hash)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapcam-windows-release
+          path: |
+            dist/snapcam-windows-v*.zip
+            dist/windows-SHA256SUMS.txt
+
+      - name: Attach assets to GitHub Release on windows-v* tag push
+        if: startsWith(github.ref, 'refs/tags/windows-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/snapcam-windows-v*.zip
+            dist/windows-SHA256SUMS.txt
+          generate_release_notes: true
