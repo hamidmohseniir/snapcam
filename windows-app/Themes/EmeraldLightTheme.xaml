@@ -1,0 +1,237 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- STRICT EMERALD LIGHT MODE ONLY — ZERO DARK MODE TOKENS -->
+    <Color x:Key="CanvasBgColor">#F6FAF8</Color>
+    <Color x:Key="SurfaceCardColor">#FFFFFF</Color>
+    <Color x:Key="MintTintColor">#ECFDF5</Color>
+    <Color x:Key="EmeraldPrimaryColor">#059669</Color>
+    <Color x:Key="EmeraldDeepColor">#047857</Color>
+    <Color x:Key="EmeraldBorderColor">#D1FAE5</Color>
+    <Color x:Key="NeutralBorderColor">#E2E8F0</Color>
+    <Color x:Key="TextPrimaryColor">#0F172A</Color>
+    <Color x:Key="TextSecondaryColor">#475569</Color>
+    <Color x:Key="TextMutedColor">#64748B</Color>
+    <Color x:Key="StatusConnectedColor">#10B981</Color>
+    <Color x:Key="StatusWaitingColor">#D97706</Color>
+    <Color x:Key="StatusWaitingBgColor">#FFFBEB</Color>
+    <Color x:Key="StatusWaitingBorderColor">#FDE68A</Color>
+    <Color x:Key="StatusErrorColor">#E11D48</Color>
+    <Color x:Key="StatusErrorBgColor">#FFF1F2</Color>
+    <Color x:Key="StatusErrorBorderColor">#FECDD3</Color>
+
+    <SolidColorBrush x:Key="CanvasBgBrush" Color="{StaticResource CanvasBgColor}" />
+    <SolidColorBrush x:Key="SurfaceCardBrush" Color="{StaticResource SurfaceCardColor}" />
+    <SolidColorBrush x:Key="MintTintBrush" Color="{StaticResource MintTintColor}" />
+    <SolidColorBrush x:Key="EmeraldPrimaryBrush" Color="{StaticResource EmeraldPrimaryColor}" />
+    <SolidColorBrush x:Key="EmeraldDeepBrush" Color="{StaticResource EmeraldDeepColor}" />
+    <SolidColorBrush x:Key="EmeraldBorderBrush" Color="{StaticResource EmeraldBorderColor}" />
+    <SolidColorBrush x:Key="NeutralBorderBrush" Color="{StaticResource NeutralBorderColor}" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
+    <SolidColorBrush x:Key="StatusConnectedBrush" Color="{StaticResource StatusConnectedColor}" />
+    <SolidColorBrush x:Key="StatusWaitingBrush" Color="{StaticResource StatusWaitingColor}" />
+    <SolidColorBrush x:Key="StatusWaitingBgBrush" Color="{StaticResource StatusWaitingBgColor}" />
+    <SolidColorBrush x:Key="StatusWaitingBorderBrush" Color="{StaticResource StatusWaitingBorderColor}" />
+    <SolidColorBrush x:Key="StatusErrorBrush" Color="{StaticResource StatusErrorColor}" />
+    <SolidColorBrush x:Key="StatusErrorBgBrush" Color="{StaticResource StatusErrorBgColor}" />
+    <SolidColorBrush x:Key="StatusErrorBorderBrush" Color="{StaticResource StatusErrorBorderColor}" />
+
+    <LinearGradientBrush x:Key="BrandLogoGradient" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#10B981" Offset="0" />
+        <GradientStop Color="#047857" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Primary Persian Font (Vazirmatn with graceful Windows fallback) -->
+    <FontFamily x:Key="VazirmatnFont">Vazirmatn, Segoe UI, Tahoma</FontFamily>
+    <FontFamily x:Key="MonoFont">JetBrains Mono, Cascadia Mono, Consolas</FontFamily>
+
+    <DropShadowEffect x:Key="CardShadow" BlurRadius="18" ShadowDepth="2" Direction="270" Opacity="0.06" Color="#0F172A" />
+    <DropShadowEffect x:Key="MintCardShadow" BlurRadius="22" ShadowDepth="3" Direction="270" Opacity="0.08" Color="#059669" />
+
+    <!-- Card Styles -->
+    <Style x:Key="LightCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource SurfaceCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource NeutralBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Padding" Value="18" />
+        <Setter Property="Effect" Value="{StaticResource CardShadow}" />
+    </Style>
+
+    <Style x:Key="MintHighlightCard" TargetType="Border" BasedOn="{StaticResource LightCard}">
+        <Setter Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+        <Setter Property="Effect" Value="{StaticResource MintCardShadow}" />
+    </Style>
+
+    <!-- Button Styles -->
+    <Style x:Key="PrimaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource EmeraldPrimaryBrush}" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="FontFamily" Value="{StaticResource VazirmatnFont}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="Padding" Value="18,10" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="{StaticResource EmeraldDeepBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="border" Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="MintButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource MintTintBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource EmeraldDeepBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource VazirmatnFont}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="14,9" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="#D1FAE5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="OutlineButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource SurfaceCardBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource NeutralBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontFamily" Value="{StaticResource VazirmatnFont}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Background" Value="{StaticResource CanvasBgBrush}" />
+                            <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="DangerOutlineButton" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+        <Setter Property="Foreground" Value="{StaticResource StatusErrorBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource StatusErrorBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource StatusErrorBgBrush}" />
+    </Style>
+
+    <!-- Status Pills -->
+    <Style x:Key="ConnectedPill" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource MintTintBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="Padding" Value="10,4" />
+    </Style>
+
+    <Style x:Key="WaitingPill" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource StatusWaitingBgBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource StatusWaitingBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="Padding" Value="10,4" />
+    </Style>
+
+    <Style x:Key="ErrorPill" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource StatusErrorBgBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource StatusErrorBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="Padding" Value="10,4" />
+    </Style>
+
+    <!-- Sidebar Nav Item Button -->
+    <Style x:Key="NavButton" TargetType="RadioButton">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+        <Setter Property="FontFamily" Value="{StaticResource VazirmatnFont}" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="navBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="navBorder" Property="Background" Value="{StaticResource CanvasBgBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="navBorder" Property="Background" Value="{StaticResource MintTintBrush}" />
+                            <Setter TargetName="navBorder" Property="BorderBrush" Value="{StaticResource EmeraldBorderBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource EmeraldDeepBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Base Typography -->
+    <Style TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource VazirmatnFont}" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+</ResourceDictionary>

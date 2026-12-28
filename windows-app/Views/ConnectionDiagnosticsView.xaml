@@ -1,0 +1,163 @@
+<UserControl x:Class="SnapCam.Windows.Views.ConnectionDiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FlowDirection="RightToLeft"
+             FontFamily="{StaticResource VazirmatnFont}">
+    <StackPanel>
+        <!-- Header Bar -->
+        <DockPanel Margin="0,0,0,14">
+            <TextBlock Text="مدیریت اتصال و عیب‌یابی" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <CheckBox x:Name="AutoReconnectCheck" IsChecked="True" VerticalAlignment="Center" Margin="0,0,14,0" Click="AutoReconnect_Click">
+                    <TextBlock FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}">
+                        <Run Text="اتصال مجدد خودکار " />
+                        <Run Text="(Auto-Reconnect)" FlowDirection="LeftToRight" />
+                    </TextBlock>
+                </CheckBox>
+                <Button Style="{StaticResource OutlineButton}" Content="بررسی سلامت همه مسیرها" Click="HealthCheck_Click" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- 3 Transport Cards (fixed BiDi parentheses) -->
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Wi-Fi LAN -->
+            <Border Grid.Column="0" Style="{StaticResource MintHighlightCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Left" x:Name="WifiPill" Style="{StaticResource WaitingPill}">
+                            <TextBlock x:Name="WifiStatusText" Text="در حال شنود" FontSize="11.5" Foreground="{StaticResource StatusWaitingBrush}" />
+                        </Border>
+                        <TextBlock FontSize="14.5" FontWeight="Bold">
+                            <Run Text="وای‌فای محلی " />
+                            <Run Text="(Wi-Fi LAN)" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                    </DockPanel>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="نشانی IP: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run x:Name="LanIpRun" Text="—" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                    </TextBlock>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="پورت ارتباطی: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run x:Name="LanPortRun" Text="8443" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                    </TextBlock>
+                    <Button Style="{StaticResource MintButton}" Content="کپی آدرس محلی" Margin="0,12,0,0" Click="CopyLan_Click" />
+                </StackPanel>
+            </Border>
+
+            <!-- USB ADB -->
+            <Border Grid.Column="2" Style="{StaticResource LightCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Left" x:Name="UsbPill" Style="{StaticResource WaitingPill}">
+                            <TextBlock x:Name="UsbStatusText" Text="کابل شناسایی نشد" FontSize="11.5" Foreground="{StaticResource StatusWaitingBrush}" />
+                        </Border>
+                        <TextBlock FontSize="14.5" FontWeight="Bold">
+                            <Run Text="اتصال سیمی " />
+                            <Run Text="USB" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                    </DockPanel>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="سرویس ADB: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run x:Name="AdbStateRun" Text="در حال بررسی" />
+                    </TextBlock>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="تأخیر تخمینی: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run Text="&lt; 8 ms" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                    </TextBlock>
+                    <Button Style="{StaticResource OutlineButton}" Content="بررسی مجدد کابل USB" Margin="0,12,0,0" Click="RecheckUsb_Click" />
+                </StackPanel>
+            </Border>
+
+            <!-- Internet Signaling -->
+            <Border Grid.Column="4" Style="{StaticResource LightCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource ConnectedPill}">
+                            <TextBlock Text="آماده استفاده" FontSize="11.5" Foreground="{StaticResource EmeraldDeepBrush}" />
+                        </Border>
+                        <TextBlock Text="اینترنت راه دور" FontSize="14.5" FontWeight="Bold" />
+                    </DockPanel>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="کد اتاق: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run x:Name="RoomCodeRun" Text="SNP-0000" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{StaticResource EmeraldPrimaryBrush}" />
+                    </TextBlock>
+                    <TextBlock FontSize="12.5" Margin="0,2">
+                        <Run Text="رمزنگاری: " Foreground="{StaticResource TextMutedBrush}" />
+                        <Run Text="DTLS / SRTP" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                    </TextBlock>
+                    <Button Style="{StaticResource MintButton}" Content="ایجاد کد اتاق جدید" Margin="0,12,0,0" Click="NewRoom_Click" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Telemetry Strip + 30s Latency Sparkline -->
+        <Border Style="{StaticResource LightCard}" Margin="0,0,0,14">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock FontSize="12" Foreground="{StaticResource TextMutedBrush}">
+                            <Run Text="تأخیر " />
+                            <Run Text="(Latency)" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                        <TextBlock x:Name="LatencyKpi" Text="0 ms" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock FontSize="12" Foreground="{StaticResource TextMutedBrush}">
+                            <Run Text="نرخ فریم " />
+                            <Run Text="(FPS)" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                        <TextBlock x:Name="FpsKpi" Text="0.0" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock FontSize="12" Foreground="{StaticResource TextMutedBrush}">
+                            <Run Text="بیت‌ریت " />
+                            <Run Text="(Bitrate)" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                        <TextBlock x:Name="BitrateKpi" Text="0.0 Mbps" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3">
+                        <TextBlock FontSize="12" Foreground="{StaticResource TextMutedBrush}">
+                            <Run Text="افت بسته " />
+                            <Run Text="(Packet Loss)" FlowDirection="LeftToRight" />
+                        </TextBlock>
+                        <TextBlock x:Name="LossKpi" Text="0.0%" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource EmeraldPrimaryBrush}" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="پایداری تأخیر در ۳۰ ثانیه گذشته" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,4" />
+                <Border Background="{StaticResource CanvasBgBrush}" BorderBrush="{StaticResource NeutralBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6" Height="56">
+                    <Canvas x:Name="SparklineCanvas" ClipToBounds="True">
+                        <Polyline x:Name="SparklineLine" Stroke="{StaticResource EmeraldPrimaryBrush}" StrokeThickness="2" StrokeLineJoin="Round" />
+                    </Canvas>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Copyable Connection Log -->
+        <Border Style="{StaticResource LightCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Left" Style="{StaticResource OutlineButton}" Content="کپی گزارش عیب‌یابی" Padding="10,6" Click="CopyLogs_Click" />
+                    <TextBlock Text="گزارش کوتاه اتصال" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
+                </DockPanel>
+                <ListBox x:Name="LogList" Height="150" Background="{StaticResource CanvasBgBrush}"
+                         BorderBrush="{StaticResource NeutralBorderBrush}" BorderThickness="1"
+                         FontFamily="{StaticResource MonoFont}" FontSize="12" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

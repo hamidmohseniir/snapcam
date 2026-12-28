@@ -4,7 +4,7 @@
 
 SnapCam پروژه‌ای رایگان و در حال توسعه برای تبدیل دوربین گوشی اندرویدی به وب‌کم مجازی ویندوز است؛ برای تماس تصویری، استریم و ضبط معمولی.
 
-> **وضعیت:** در حال توسعه. هنوز نسخه عمومی، APK یا نصب‌کننده ویندوز منتشر نشده است.
+> **وضعیت:** سورس نسخه ویندوز 1.0.0 دریافت و در مخزن یکپارچه شده است، اما هنوز روی ویندوز واقعی تست و منتشر نشده است. سورس اندروید هنوز دریافت نشده و APK یا نصب‌کننده عمومی وجود ندارد. مسیر فعلی ویندوز فقط فریم خام BGRA32/RGB24 را می‌پذیرد؛ دیکود H.264/MJPEG و WebRTC هنوز کامل نیستند.
 
 ### نسخه اول (MVP)
 
@@ -20,14 +20,16 @@ SnapCam پروژه‌ای رایگان و در حال توسعه برای تبد
 
 اتصال USB، اتصال اینترنتی WebRTC، انتقال میکروفون و امکانات پولی احتمالی، بعد از کارکردن و انتشار نسخه اول بررسی می‌شوند.
 
-### دریافت سورس
-
-سورس اولیه از ایجنت برنامه‌نویس از طریق پوشه مشترک Google Drive تحویل گرفته می‌شود:
+### ساختار مخزن
 
 ```text
-SnapCam/
-├── win/
-└── android/
+snapcam/
+├── android-app/        # در انتظار سورس اندروید
+├── windows-app/        # برنامه WPF ویندوز (.NET 8)
+├── windows-vcam/       # DLL دوربین مجازی DirectShow (C++)
+├── windows-build/      # اسکریپت‌های بیلد/ثبت درایور
+├── signaling-worker/   # سیگنالینگ Cloudflare (مرحله اینترنت)
+└── .github/workflows/  # بیلد ویندوز روی windows-latest
 ```
 
 جزئیات تحویل در [docs/SOURCE-HANDOFF.md](docs/SOURCE-HANDOFF.md) و معماری برنامه‌ریزی‌شده در [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) آمده است.
@@ -52,7 +54,7 @@ SnapCam برای تماس، آموزش، استریم و ضبط معمولی ا�
 
 SnapCam is a free, in-development project that turns an Android phone camera into a virtual webcam on Windows for ordinary video calls, streaming, and recording.
 
-> **Status:** In development. No public release, APK, or Windows installer is available yet.
+> **Status:** Windows v1.0.0 source has been received and integrated, but it has not yet been tested on a real Windows machine or released. Android source is still pending; no public APK or installer exists. The current Windows path accepts raw BGRA32/RGB24 frames only; H.264/MJPEG decoding and WebRTC are not complete yet.
 
 ### First release (MVP)
 
@@ -70,7 +72,7 @@ USB, internet/WebRTC connection, microphone passthrough, and any possible paid f
 
 ### Source intake and builds
 
-Initial source is handed off through the shared Google Drive folder under `SnapCam/win` and `SnapCam/android`. See [docs/SOURCE-HANDOFF.md](docs/SOURCE-HANDOFF.md).
+Windows source lives in `windows-app/` and `windows-vcam/`; Android source is still pending under `android-app/`. See [docs/SOURCE-HANDOFF.md](docs/SOURCE-HANDOFF.md). Windows builds run via `.github/workflows/build-windows.yml` (manual dispatch or `windows-v*` tag).
 
 Builds will run through GitHub Actions: Android on Ubuntu and Windows components on `windows-latest`. Signing keys, passwords, and secrets must never be committed to this repository.
 

@@ -1,0 +1,93 @@
+<Window x:Class="SnapCam.Windows.Views.TrayPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="320" Height="420"
+        WindowStyle="None" ResizeMode="NoResize"
+        AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True"
+        FlowDirection="RightToLeft"
+        FontFamily="{StaticResource VazirmatnFont}">
+    <Border Background="{StaticResource SurfaceCardBrush}"
+            BorderBrush="{StaticResource EmeraldBorderBrush}"
+            BorderThickness="1" CornerRadius="16" Margin="10" Padding="16"
+            Effect="{StaticResource MintCardShadow}">
+        <StackPanel>
+            <!-- Header -->
+            <DockPanel Margin="0,0,0,14">
+                <Border x:Name="StatusPill" DockPanel.Dock="Left" Style="{StaticResource WaitingPill}" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusText" Text="در انتظار" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource StatusWaitingBrush}" />
+                </Border>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource BrandLogoGradient}" Margin="0,0,8,0">
+                        <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconVideo}" Stroke="#FFFFFF" Width="15" Height="15" />
+                    </Border>
+                    <TextBlock Text="SnapCam" FlowDirection="LeftToRight" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Active Device Card -->
+            <Border Background="{StaticResource CanvasBgBrush}" BorderBrush="{StaticResource EmeraldBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,12">
+                <StackPanel Orientation="Horizontal">
+                    <Border Width="38" Height="38" CornerRadius="10" Background="#FFFFFF" BorderBrush="{StaticResource NeutralBorderBrush}" BorderThickness="1" Margin="0,0,10,0">
+                        <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconMobile}" Stroke="{StaticResource EmeraldPrimaryBrush}" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="DeviceNameText" Text="در انتظار گوشی" FontSize="13.5" FontWeight="Bold" />
+                        <TextBlock x:Name="DeviceMetaText" Text="وای‌فای · 1080p · 60 FPS" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Pause / Resume -->
+            <Button Style="{StaticResource MintButton}" Height="42" Margin="0,0,0,10" Click="Pause_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconPause}" Stroke="{StaticResource EmeraldDeepBrush}" Width="16" Height="16" Margin="0,0,6,0" />
+                    <TextBlock x:Name="TrayPauseText" Text="توقف موقت دوربین" Foreground="{StaticResource EmeraldDeepBrush}" />
+                </StackPanel>
+            </Button>
+
+            <!-- Quick Mirror / Rotate -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0" Style="{StaticResource MintButton}" Padding="8,12" Click="Mirror_Click">
+                    <StackPanel>
+                        <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconMirror}" Stroke="{StaticResource EmeraldPrimaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                        <TextBlock Text="قرینه تصویر" FontSize="12" Foreground="{StaticResource EmeraldDeepBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="2" Style="{StaticResource OutlineButton}" Padding="8,12" Click="Rotate_Click">
+                    <StackPanel>
+                        <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconRotate}" Stroke="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                        <TextBlock Text="چرخش / تعویض" FontSize="12" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <Border Height="1" Background="#F1F5F9" Margin="0,0,0,10" />
+
+            <!-- Bottom Actions -->
+            <Button Style="{StaticResource OutlineButton}" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Right" Padding="8,8" Click="OpenMain_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconExternal}" Stroke="{StaticResource TextPrimaryBrush}" Width="16" Height="16" Margin="0,0,8,0" />
+                    <TextBlock Text="باز کردن پنجره اصلی" FontSize="13" />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource OutlineButton}" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Right" Padding="8,8" Click="OpenSettings_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconSliders}" Stroke="{StaticResource TextSecondaryBrush}" Width="16" Height="16" Margin="0,0,8,0" />
+                    <TextBlock Text="تنظیمات ویدیو" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource OutlineButton}" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Right" Padding="8,8" Click="Exit_Click">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconPower}" Stroke="{StaticResource StatusErrorBrush}" Width="16" Height="16" Margin="0,0,8,0" />
+                    <TextBlock Text="خروج از SnapCam" FontSize="13" Foreground="{StaticResource StatusErrorBrush}" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </Border>
+</Window>
