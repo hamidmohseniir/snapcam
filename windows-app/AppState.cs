@@ -19,6 +19,7 @@ public sealed class AppState : IDisposable
     public InternetSignalingService Signaling { get; }
     public FrameTransformPipeline TransformPipeline { get; } = new();
     public DriverSetupService DriverSetup { get; } = new();
+    public MfVirtualCameraHost MfVirtualCamera { get; } = new();
     public GitHubUpdaterService Updater { get; }
     public H264DecoderService H264Decoder { get; } = new();
 
@@ -42,6 +43,7 @@ public sealed class AppState : IDisposable
         UsbAdb.LogMessage += (_, msg) => AddLog(msg);
         Signaling.LogMessage += (_, msg) => AddLog(msg);
         H264Decoder.LogMessage += (_, msg) => AddLog(msg);
+        MfVirtualCamera.LogMessage += (_, msg) => AddLog(msg);
 
         H264Decoder.ExpectedWidth = Settings.Width;
         H264Decoder.ExpectedHeight = Settings.Height;
@@ -217,6 +219,10 @@ public sealed class AppState : IDisposable
             AddLog($"خطا در راه‌اندازی شنود LAN: {ex.Message}");
         }
 
+        // Windows Camera / Media Foundation virtual camera (Windows 11).
+        try { MfVirtualCamera.Start(DriverSetup); }
+        catch (Exception ex) { AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}"); }
+
         UsbAdb.StartMonitoring();
     }
 
@@ -249,6 +255,7 @@ public sealed class AppState : IDisposable
         Signaling.Dispose();
         Updater.Dispose();
         H264Decoder.Dispose();
+        MfVirtualCamera.Dispose();
         VirtualCam.Dispose();
     }
 }

@@ -7,6 +7,10 @@ namespace snapcam {
 // Named Windows IPC objects shared with VirtualCamWriter.cs
 constexpr const wchar_t* kSharedMemoryName = L"Local\\SnapCamSharedFrameBuffer_v1";
 constexpr const wchar_t* kFrameReadyEventName = L"Local\\SnapCamSharedFrameEvent_v1";
+// Global namespace twins: the Media Foundation source runs in Frame Server
+// (session 0) and creates these; the app writer dual-writes Local + Global.
+constexpr const wchar_t* kGlobalSharedMemoryName = L"Global\\SnapCamSharedFrameBuffer_v1";
+constexpr const wchar_t* kGlobalFrameReadyEventName = L"Global\\SnapCamSharedFrameEvent_v1";
 
 // Fixed magic ("SNAPCAM1" in little-endian ASCII)
 constexpr uint64_t kSharedMagic = 0x314D414350414E53ULL;

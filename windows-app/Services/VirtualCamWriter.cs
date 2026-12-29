@@ -10,6 +10,10 @@ public sealed class VirtualCamWriter : IDisposable
 {
     public const string SharedMemoryName = @"Local\SnapCamSharedFrameBuffer_v1";
     public const string FrameReadyEventName = @"Local\SnapCamSharedFrameEvent_v1";
+    // Global twins created by the Media Foundation source in Frame Server
+    // (session 0); the writer dual-writes so Windows Camera sees frames too.
+    public const string GlobalSharedMemoryName = @"Global\SnapCamSharedFrameBuffer_v1";
+    public const string GlobalFrameReadyEventName = @"Global\SnapCamSharedFrameEvent_v1";
     public const ulong SharedMagic = 0x314D414350414E53UL; // "SNAPCAM1" LE
     public const uint SharedVersion = 1;
     public const uint MaxWidth = 1920;
@@ -53,6 +57,10 @@ public sealed class VirtualCamWriter : IDisposable
     private MemoryMappedFile? _mmf;
     private MemoryMappedViewAccessor? _accessor;
     private EventWaitHandle? _frameEvent;
+    private MemoryMappedFile? _globalMmf;
+    private MemoryMappedViewAccessor? _globalAccessor;
+    private EventWaitHandle? _globalFrameEvent;
+    private DateTime _nextGlobalRetryUtc = DateTime.MinValue;
     private uint _writeSlot;
     private ulong _frameIndex;
     private bool _disposed;
@@ -86,6 +94,52 @@ public sealed class VirtualCamWriter : IDisposable
         _accessor.Write(0, ref header);
     }
 
+
+    /// <summary>Opens the Global section created by the MF source in Frame
+    /// Server, if it exists yet. Retried at most once per second.</summary>
+    private void TryOpenGlobal()
+    {
+        if (_globalAccessor != null || DateTime.UtcNow < _nextGlobalRetryUtc) return;
+        _nextGlobalRetryUtc = DateTime.UtcNow.AddSeconds(1);
+        try
+        {
+            _globalMmf = MemoryMappedFile.OpenExisting(
+                GlobalSharedMemoryName, MemoryMappedFileRights.ReadWrite);
+            _globalAccessor = _globalMmf.CreateViewAccessor(
+                0, TotalMemorySize, MemoryMappedFileAccess.ReadWrite);
+            try
+            {
+                _globalFrameEvent = EventWaitHandle.OpenExisting(GlobalFrameReadyEventName);
+            }
+            catch { _globalFrameEvent = null; }
+        }
+        catch
+        {
+            _globalAccessor?.Dispose(); _globalAccessor = null;
+            _globalMmf?.Dispose(); _globalMmf = null;
+        }
+    }
+
+    private void WriteToAccessor(MemoryMappedViewAccessor accessor, ReadOnlySpan<byte> frameData,
+        long slotOffset, ref SharedHeader header)
+    {
+        unsafe
+        {
+            byte* basePtr = null;
+            accessor.SafeMemoryMappedViewHandle.AcquirePointer(ref basePtr);
+            try
+            {
+                if (basePtr == null) return;
+                frameData.CopyTo(new Span<byte>(basePtr + slotOffset, frameData.Length));
+            }
+            finally
+            {
+                accessor.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+        accessor.Write(0, ref header);
+    }
+
     public void WriteFrame(
         ReadOnlySpan<byte> frameData,
         uint width,
@@ -110,21 +164,6 @@ public sealed class VirtualCamWriter : IDisposable
         long headerSize = Marshal.SizeOf<SharedHeader>();
         long slotOffset = headerSize + (long)nextSlot * SlotPayloadSize;
 
-        // Copy frame payload into the inactive slot first
-        unsafe
-        {
-            byte* basePtr = null;
-            _accessor!.SafeMemoryMappedViewHandle.AcquirePointer(ref basePtr);
-            try
-            {
-                if (basePtr == null) return;
-                frameData.CopyTo(new Span<byte>(basePtr + slotOffset, frameData.Length));
-            }
-            finally
-            {
-                _accessor.SafeMemoryMappedViewHandle.ReleasePointer();
-            }
-        }
 
         uint flags = 0;
         if (isPaused) flags |= FlagPaused;
@@ -149,9 +188,16 @@ public sealed class VirtualCamWriter : IDisposable
             Timestamp100ns = DateTime.UtcNow.Ticks,
         };
 
-        _accessor!.Write(0, ref header);
+        WriteToAccessor(_accessor!, frameData, slotOffset, ref header);
+        TryOpenGlobal();
+        if (_globalAccessor != null)
+        {
+            try { WriteToAccessor(_globalAccessor, frameData, slotOffset, ref header); }
+            catch { _globalAccessor.Dispose(); _globalAccessor = null; _globalMmf?.Dispose(); _globalMmf = null; }
+        }
         _writeSlot = nextSlot;
         _frameEvent?.Set(); _frameEvent?.Reset(); // pulse all waiting consumers
+        try { _globalFrameEvent?.Set(); _globalFrameEvent?.Reset(); } catch { /* MF event optional */ }
         }
     }
 
@@ -167,7 +213,10 @@ public sealed class VirtualCamWriter : IDisposable
         header.Flags = flags;
         header.Timestamp100ns = DateTime.UtcNow.Ticks;
         _accessor.Write(0, ref header);
+        TryOpenGlobal();
+        try { _globalAccessor?.Write(0, ref header); } catch { /* MF section optional */ }
         _frameEvent?.Set(); _frameEvent?.Reset(); // pulse all waiting consumers
+        try { _globalFrameEvent?.Set(); _globalFrameEvent?.Reset(); } catch { /* MF event optional */ }
         }
     }
 
@@ -177,6 +226,9 @@ public sealed class VirtualCamWriter : IDisposable
         _disposed = true;
         try { SetStateFlags(false, false); } catch { /* ignore on shutdown */ }
         _frameEvent?.Dispose();
+        _globalFrameEvent?.Dispose();
+        _globalAccessor?.Dispose();
+        _globalMmf?.Dispose();
         _accessor?.Dispose();
         _mmf?.Dispose();
     }

@@ -25,6 +25,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if exist "%ProgramData%\SnapCam\SnapCamMfVirtualCam.dll" (
+    echo Unregistering SnapCamMfVirtualCam.dll...
+    regsvr32 /u /s "%ProgramData%\SnapCam\SnapCamMfVirtualCam.dll"
+    del /q "%ProgramData%\SnapCam\SnapCamMfVirtualCam.dll" >nul 2>&1
+)
+
 echo [SUCCESS] SnapCam Virtual Camera unregistered successfully.
 pause
 exit /b 0

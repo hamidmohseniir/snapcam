@@ -47,7 +47,7 @@ public partial class MainWindow : Window
     private void UpdateHeaderStatus()
     {
         SidebarCameraName.Text = _state.Settings.VirtualCameraName;
-        bool registered = _state.DriverSetup.IsVirtualCamRegistered();
+        bool registered = _state.DriverSetup.IsVirtualCamRegistered() && _state.DriverSetup.IsMfVirtualCamRegistered();
         VirtualCamPill.Style = (Style)FindResource(registered ? "ConnectedPill" : "ErrorPill");
         VirtualCamDot.Fill = (System.Windows.Media.Brush)FindResource(registered ? "StatusConnectedBrush" : "StatusErrorBrush");
         VirtualCamPillText.Text = registered ? "دوربین مجازی فعال" : "دوربین مجازی نیاز به تعمیر";

@@ -711,7 +711,9 @@ HRESULT SnapCamOutputPin::OnStateTransition(FILTER_STATE newState) {
 
 bool SnapCamOutputPin::EnsureSharedMemory() {
     if (m_mmfView) return true;
-    m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kSharedMemoryName);
+    m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kGlobalSharedMemoryName);
+    if (!m_mmfHandle)
+        m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kSharedMemoryName);
     if (!m_mmfHandle) return false;
     m_mmfView = static_cast<uint8_t*>(MapViewOfFile(m_mmfHandle, FILE_MAP_READ, 0, 0, 0));
     if (!m_mmfView) {
@@ -719,7 +721,9 @@ bool SnapCamOutputPin::EnsureSharedMemory() {
         m_mmfHandle = nullptr;
         return false;
     }
-    m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE, snapcam::kFrameReadyEventName);
+    m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE, snapcam::kGlobalFrameReadyEventName);
+    if (!m_frameEvent)
+        m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE, snapcam::kFrameReadyEventName);
     return true;
 }
 

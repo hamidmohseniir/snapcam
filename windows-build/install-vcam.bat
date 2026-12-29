@@ -25,6 +25,22 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "MFDLL=%~dp0SnapCamMfVirtualCam.dll"
+if not exist "%MFDLL%" set "MFDLL=%~dp0..\publish\win-x64\SnapCamMfVirtualCam.dll"
+if exist "%MFDLL%" (
+    echo Installing SnapCamMfVirtualCam.dll to ProgramData for Windows Camera...
+    if not exist "%ProgramData%\SnapCam" mkdir "%ProgramData%\SnapCam"
+    copy /Y "%MFDLL%" "%ProgramData%\SnapCam\SnapCamMfVirtualCam.dll" >nul
+    regsvr32 /s "%ProgramData%\SnapCam\SnapCamMfVirtualCam.dll"
+    if errorlevel 1 (
+        echo [ERROR] Media Foundation camera registration failed.
+        pause
+        exit /b 1
+    )
+) else (
+    echo [WARN] SnapCamMfVirtualCam.dll not found; Windows Camera support skipped.
+)
+
 echo [SUCCESS] SnapCam Virtual Camera registered successfully.
 pause
 exit /b 0

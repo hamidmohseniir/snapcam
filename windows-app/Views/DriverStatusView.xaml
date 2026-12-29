@@ -52,6 +52,33 @@
             </DockPanel>
         </Border>
 
+
+        <!-- Media Foundation Virtual Camera Card (Windows Camera) -->
+        <Border Style="{StaticResource LightCard}" Margin="0,0,0,12">
+            <DockPanel>
+                <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource MintTintBrush}" Margin="0,0,12,0">
+                    <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconTickCircle}" Stroke="{StaticResource EmeraldPrimaryBrush}" />
+                </Border>
+                <Button DockPanel.Dock="Left" Style="{StaticResource OutlineButton}" Content="تعمیر و ثبت مجدد" Click="RegisterDll_Click" VerticalAlignment="Center" />
+                <Border x:Name="MfPill" DockPanel.Dock="Left" Style="{StaticResource ConnectedPill}" Margin="10,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="MfStatusText" Text="در حال بررسی..." FontSize="12" Foreground="{StaticResource EmeraldDeepBrush}" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontSize="14.5" FontWeight="Bold">
+                        <Run Text="دوربین مجازی " />
+                        <Run Text="Windows Camera (Media Foundation)" FlowDirection="LeftToRight" />
+                    </TextBlock>
+                    <TextBlock FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0">
+                        <Run Text="فایل " />
+                        <Run Text="SnapCamMfVirtualCam.dll" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                        <Run Text=" برای دیده‌شدن در " />
+                        <Run Text="Windows Camera" FlowDirection="LeftToRight" />
+                        <Run Text=" و برنامه‌های جدید ویندوز ۱۱." />
+                    </TextBlock>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- Firewall Card -->
         <Border Style="{StaticResource LightCard}" Margin="0,0,0,12">
             <DockPanel>

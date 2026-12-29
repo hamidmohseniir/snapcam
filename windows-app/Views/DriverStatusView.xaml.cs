@@ -22,6 +22,9 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
         DllStatusText.Text = status.IsVirtualCamRegistered ? "فعال و ثبت‌شده" : "نیاز به تعمیر — مسیر DLL قدیمی است";
         DllPill.Style = (Style)FindResource(status.IsVirtualCamRegistered ? "ConnectedPill" : "ErrorPill");
 
+        MfStatusText.Text = status.IsMfVirtualCamRegistered ? "فعال و ثبت‌شده" : "نیاز به تعمیر و ثبت مجدد";
+        MfPill.Style = (Style)FindResource(status.IsMfVirtualCamRegistered ? "ConnectedPill" : "ErrorPill");
+
         FwStatusText.Text = status.IsFirewallRuleAllowed ? "مجاز" : "نیاز به مجوز";
         FwPill.Style = (Style)FindResource(status.IsFirewallRuleAllowed ? "ConnectedPill" : "WaitingPill");
 
