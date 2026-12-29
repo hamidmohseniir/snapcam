@@ -44,7 +44,7 @@ jobs:
 
       - name: Assemble release bundle and windows-SHA256SUMS.txt
         run: |
-          $version = (Get-Content VERSION -Raw).Trim()
+          $version = (Get-Content VERSION-WINDOWS -Raw).Trim()
           $bundleDir = "dist/snapcam-windows-v$version"
           New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
           Copy-Item -Recurse -Force publish/win-x64/* $bundleDir/
@@ -52,7 +52,8 @@ jobs:
           Copy-Item -Force build-vcam-mf-x64/Release/SnapCamMfVirtualCam.dll $bundleDir/
           Copy-Item -Force windows-build/install-vcam.bat $bundleDir/
           Copy-Item -Force windows-build/uninstall-vcam.bat $bundleDir/
-          Copy-Item -Force README.md, CHANGELOG.md, docs/windows-v1.0.0-release-notes.md, VERSION $bundleDir/
+          Copy-Item -Force README.md, CHANGELOG.md, docs/windows-v1.0.0-release-notes.md $bundleDir/
+          Copy-Item -Force VERSION-WINDOWS "$bundleDir/VERSION"
           $zipName = "snapcam-windows-v$version.zip"
           Compress-Archive -Path "$bundleDir/*" -DestinationPath "dist/$zipName" -Force
           $hash = (Get-FileHash -Path "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
