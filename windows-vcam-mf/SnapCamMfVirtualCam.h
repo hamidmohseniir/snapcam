@@ -7,6 +7,7 @@
 #include <mfobjects.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <ksproxy.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>

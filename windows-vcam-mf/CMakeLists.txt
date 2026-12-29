@@ -36,6 +36,7 @@ target_link_libraries(SnapCamMfVirtualCam PRIVATE
     mfreadwrite
     ole32
     oleaut32
+    strmiids
     uuid
     advapi32
     shlwapi
