@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.SnapCam" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/canvas_emerald_light</item>
+        <item name="android:statusBarColor">@color/canvas_emerald_light</item>
+        <item name="android:navigationBarColor">@color/surface_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

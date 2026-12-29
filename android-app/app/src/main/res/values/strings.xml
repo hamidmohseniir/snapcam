@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">SnapCam</string>
+    <string name="notification_channel_name">پخش زنده اسنپ‌کم</string>
+    <string name="notification_channel_desc">نمایش وضعیت ارسال تصویر دوربین به کامپیوتر</string>
+    <string name="notification_stop_action">قطع پخش</string>
+    <string name="notification_title_streaming">اسنپ‌کم در حال پخش زنده</string>
+    <string name="notification_title_paused">پخش زنده متوقف موقت است</string>
+    <string name="notification_title_reconnecting">در حال اتصال مجدد به کامپیوتر…</string>
+</resources>

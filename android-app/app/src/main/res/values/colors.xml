@@ -1,0 +1,15 @@
+<resources>
+    <color name="canvas_emerald_light">#F6FAF8</color>
+    <color name="surface_white">#FFFFFF</color>
+    <color name="emerald_tint">#ECFDF5</color>
+    <color name="emerald_primary">#059669</color>
+    <color name="emerald_deep">#047857</color>
+    <color name="emerald_bright">#10B981</color>
+    <color name="emerald_border">#D1FAE5</color>
+    <color name="slate_border">#E2E8F0</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="text_muted">#64748B</color>
+    <color name="amber_accent">#D97706</color>
+    <color name="rose_danger">#E11D48</color>
+</resources>
