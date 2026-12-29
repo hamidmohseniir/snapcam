@@ -520,6 +520,7 @@ STDMETHODIMP SnapCamOutputPin::ReceiveConnection(IPin*, const AM_MEDIA_TYPE*) {
 
 STDMETHODIMP SnapCamOutputPin::Disconnect() {
     if (!m_connectedPin) return S_FALSE;
+    OnStateTransition(State_Stopped);
     if (m_allocator) {
         m_allocator->Decommit();
         m_allocator->Release();
@@ -607,6 +608,7 @@ STDMETHODIMP SnapCamOutputPin::NewSegment(REFERENCE_TIME, REFERENCE_TIME, double
 // IAMStreamConfig
 STDMETHODIMP SnapCamOutputPin::SetFormat(AM_MEDIA_TYPE* pmt) {
     if (!pmt) return E_POINTER;
+    if (m_connectedPin) return VFW_E_ALREADY_CONNECTED;
     if (QueryAccept(pmt) != S_OK) return VFW_E_TYPE_NOT_ACCEPTED;
     FreeMediaTypeFields(m_mediaType);
     HRESULT hr = CopyMediaTypeStruct(&m_mediaType, pmt);
@@ -693,27 +695,45 @@ HRESULT SnapCamOutputPin::OnStateTransition(FILTER_STATE newState) {
             ResetEvent(m_stopEvent);
             m_running.store(true);
             m_pushThread = CreateThread(nullptr, 0, PushThreadProc, this, 0, nullptr);
+            if (!m_pushThread) {
+                m_running.store(false);
+                m_allocator->Decommit();
+                return HRESULT_FROM_WIN32(GetLastError());
+            }
         }
     } else if (newState == State_Stopped) {
         if (m_running.load()) {
             m_running.store(false);
             if (m_stopEvent) SetEvent(m_stopEvent);
+            // Decommit BEFORE joining: it wakes a push thread blocked in
+            // GetBuffer. The old order waited 2s, closed the handle and
+            // decommitted under a possibly-live thread (use-after-free /
+            // two push threads after a later Run).
+            if (m_allocator) m_allocator->Decommit();
             if (m_pushThread) {
-                WaitForSingleObject(m_pushThread, 2000);
+                WaitForSingleObject(m_pushThread, INFINITE);
                 CloseHandle(m_pushThread);
                 m_pushThread = nullptr;
             }
+        } else if (m_allocator) {
+            m_allocator->Decommit();
         }
-        if (m_allocator) m_allocator->Decommit();
     }
     return S_OK;
 }
 
 bool SnapCamOutputPin::EnsureSharedMemory() {
     if (m_mmfView) return true;
-    m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kGlobalSharedMemoryName);
-    if (!m_mmfHandle)
-        m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kSharedMemoryName);
+    // DirectShow consumers run in the user session: prefer the Local
+    // section the app writes directly; Global (Frame Server) is fallback.
+    // Preferring Global made DS read a stale section whenever dual-write
+    // lagged, and let any authenticated user inject frames.
+    bool global = false;
+    m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kSharedMemoryName);
+    if (!m_mmfHandle) {
+        m_mmfHandle = OpenFileMappingW(FILE_MAP_READ, FALSE, snapcam::kGlobalSharedMemoryName);
+        global = m_mmfHandle != nullptr;
+    }
     if (!m_mmfHandle) return false;
     m_mmfView = static_cast<uint8_t*>(MapViewOfFile(m_mmfHandle, FILE_MAP_READ, 0, 0, 0));
     if (!m_mmfView) {
@@ -721,9 +741,8 @@ bool SnapCamOutputPin::EnsureSharedMemory() {
         m_mmfHandle = nullptr;
         return false;
     }
-    m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE, snapcam::kGlobalFrameReadyEventName);
-    if (!m_frameEvent)
-        m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE, snapcam::kFrameReadyEventName);
+    m_frameEvent = OpenEventW(SYNCHRONIZE, FALSE,
+        global ? snapcam::kGlobalFrameReadyEventName : snapcam::kFrameReadyEventName);
     return true;
 }
 
@@ -887,6 +906,9 @@ STDMETHODIMP SnapCamClassFactory::QueryInterface(REFIID riid, void** ppv) {
     *ppv = nullptr;
     return E_NOINTERFACE;
 }
+
+SnapCamClassFactory::SnapCamClassFactory() { g_dllRefCount.fetch_add(1); }
+SnapCamClassFactory::~SnapCamClassFactory() { g_dllRefCount.fetch_sub(1); }
 
 STDMETHODIMP_(ULONG) SnapCamClassFactory::AddRef() { return ++m_refCount; }
 STDMETHODIMP_(ULONG) SnapCamClassFactory::Release() {

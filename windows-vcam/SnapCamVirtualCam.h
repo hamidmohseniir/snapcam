@@ -147,6 +147,8 @@ private:
 
 class SnapCamClassFactory final : public IClassFactory {
 public:
+    SnapCamClassFactory();
+    ~SnapCamClassFactory();
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override;
     STDMETHODIMP_(ULONG) AddRef() override;
     STDMETHODIMP_(ULONG) Release() override;

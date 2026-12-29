@@ -81,7 +81,11 @@ public sealed class DriverSetupService
     {
         try
         {
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{MfVirtualCamClsid}\InprocServer32");
+            // HKLM explicitly: Frame Server (Local Service) cannot see an
+            // HKCU registration, but the merged ClassesRoot view would
+            // happily report one as healthy.
+            using var key = Registry.LocalMachine.OpenSubKey(
+                $@"SOFTWARE\Classes\CLSID\{MfVirtualCamClsid}\InprocServer32");
             string? path = key?.GetValue(null) as string;
             return string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
         }
@@ -118,10 +122,13 @@ public sealed class DriverSetupService
         {
             string? va = FileVersionInfo.GetVersionInfo(a).FileVersion;
             string? vb = FileVersionInfo.GetVersionInfo(b).FileVersion;
-            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return true;
+            // Fail closed: native DLLs now carry VERSIONINFO 1.0.3.0, so a
+            // missing version means a stale pre-versioning DLL in ProgramData
+            // that must be repaired, not silently trusted forever.
+            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return false;
             return string.Equals(va.Trim(), vb.Trim(), StringComparison.OrdinalIgnoreCase);
         }
-        catch { return true; }
+        catch { return false; }
     }
 
     /// <summary>True only when the MF CLSID points at the ProgramData copy
@@ -170,6 +177,7 @@ public sealed class DriverSetupService
             // installed DLL aside, then copying fresh.
             var bat = new StringBuilder();
             bat.AppendLine("@echo off");
+            bat.AppendLine("chcp 65001 >nul");
             bat.AppendLine($"regsvr32 /s \"{dllPath}\"");
             bat.AppendLine($"echo STEP^|DirectShow^|%errorlevel%>>\"{logPath}\"");
             if (hasMf)
@@ -184,19 +192,15 @@ public sealed class DriverSetupService
                 bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
                 bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
                 bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
-                // Windows 10 Frame Server path: device-interface parameters
-                // pointing at our IMFActivate CLSID (CustomCaptureSourceClsid).
-                // Non-fatal step; runtime SwDeviceCreate creates the device.
-                foreach (string ifaceGuid in new[]
-                    { "{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", "{E5323777-F976-4F5B-9B55-B94699C46E44}" })
-                {
-                    string devParams = $@"HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{ifaceGuid}\##?#ROOT#MEDIA#SnapCamCamera#{ifaceGuid}\#\Device Parameters";
-                    bat.AppendLine($"reg add \"{devParams}\" /v FriendlyName /t REG_SZ /d \"SnapCam Camera\" /f >nul 2>&1");
-                    bat.AppendLine($"reg add \"{devParams}\" /v CustomCaptureSourceClsid /t REG_SZ /d \"{MfVirtualCamClsid}\" /f >nul 2>&1");
-                }
-                bat.AppendLine($"echo STEP^|MfDeviceInterface^|%errorlevel%>>\"{logPath}\"");
+                // NOTE: no DeviceClasses keys are pre-written here. The old
+                // code guessed an instance path (ROOT#MEDIA#SnapCamCamera)
+                // that never matches the real SWD instance id, leaving
+                // phantom registry entries Frame Server never reads.
+                // CustomCaptureSourceClsid is written at runtime by
+                // MfVirtualCameraHost after SwDeviceInterfaceRegister
+                // returns the real device-interface id.
             }
-            await File.WriteAllTextAsync(batPath, bat.ToString(), ct);
+            await File.WriteAllTextAsync(batPath, bat.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
 
             using var proc = Process.Start(new ProcessStartInfo
             {
@@ -228,12 +232,12 @@ public sealed class DriverSetupService
             {
                 report.Add(StepFa("MfCopy", "کپی DLL مدیافاندیشن به ProgramData"));
                 report.Add(StepFa("MfRegister", "ثبت Media Foundation"));
-                report.Add(StepFa("MfDeviceInterface", "رابط دستگاه Windows Camera"));
+                
             }
             string stepsText = string.Join("؛ ", report);
 
             bool dsOk = IsVirtualCamRegistered();
-            bool mfOk = !hasMf || IsMfVirtualCamRegistered();
+            bool mfOk = hasMf && IsMfVirtualCamRegistered();
             if (dsOk && mfOk)
                 return (true, $"تعمیر درایور انجام شد ({stepsText}).");
             return (false,

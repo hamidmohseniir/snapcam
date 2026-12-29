@@ -49,6 +49,7 @@ public sealed class MfVirtualCameraHost : IDisposable
     // and crashed the process with AccessViolationException on startup.
     private const int SlotStart = 36;
     private const int SlotStop = 37;
+    private const int SlotRemove = 38;
     private const int SlotShutdown = 43;
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -150,6 +151,33 @@ public sealed class MfVirtualCameraHost : IDisposable
             CrashLog.Write("MfVirtualCamera", "Calling IMFVirtualCamera::Start");
             hr = start(_virtualCamera, IntPtr.Zero);
             CrashLog.Write("MfVirtualCamera", $"IMFVirtualCamera::Start returned HRESULT=0x{hr:X8}");
+            if (hr == unchecked((int)0xC00D3E85)) // MF_E_SHUTDOWN
+            {
+                // MFCreateVirtualCamera is keyed by its parameters: same
+                // params re-open the existing camera (Microsoft Learn).
+                // A camera left in shutdown state by a previous session
+                // returns MF_E_SHUTDOWN from Start forever. Principled
+                // recovery: Remove the stale registration, release, create
+                // fresh and Start once more; only then fall back.
+                CrashLog.Write("MfVirtualCamera",
+                    "Start MF_E_SHUTDOWN; removing stale keyed camera and recreating once");
+                try { GetVtableMethod<VirtualCameraNoArgDelegate>(_virtualCamera, SlotRemove)(_virtualCamera); }
+                catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Remove failed", ex); }
+                CleanupCameraOnly();
+                hr = MFCreateVirtualCamera(
+                    TypeSoftwareCameraSource, LifetimeSession, AccessCurrentUser,
+                    "SnapCam Camera", DriverSetupService.MfVirtualCamClsid,
+                    IntPtr.Zero, 0, out _virtualCamera);
+                CrashLog.Write("MfVirtualCamera",
+                    $"MFCreateVirtualCamera (recreate) HRESULT=0x{hr:X8}");
+                if (hr >= 0 && _virtualCamera != IntPtr.Zero)
+                {
+                    start = GetVtableMethod<VirtualCameraStartDelegate>(_virtualCamera, SlotStart);
+                    hr = start(_virtualCamera, IntPtr.Zero);
+                    CrashLog.Write("MfVirtualCamera",
+                        $"IMFVirtualCamera::Start (recreate) HRESULT=0x{hr:X8}");
+                }
+            }
             if (hr < 0)
             {
                 CrashLog.Write("MfVirtualCamera",
@@ -265,7 +293,7 @@ public sealed class MfVirtualCameraHost : IDisposable
     // (CustomCaptureSourceClsid) in its own process.
     // GUIDs: KSCATEGORY_VIDEO_CAMERA {E5323777-F976-4F5B-9B55-B94699C46E44},
     // KSCATEGORY_CAPTURE / MF capture interface class
-    // {65E8773D-8F56-4617-9374-6A4C9C9E1F0E}. DEVPKEY_Device_FriendlyName
+    // {65E8773D-8F56-11D0-A3B9-00A0C9223196}. DEVPKEY_Device_FriendlyName
     // fmtid {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 14 (devpkey.h).
     // UNCERTAINTY: exact DEVPROPKEY for CustomCaptureSourceClsid on the
     // interface is not in public headers; we pass it as a string device
@@ -299,22 +327,40 @@ public sealed class MfVirtualCameraHost : IDisposable
         }
     }
 
-    // swdevice.h SwDeviceCreate has NINE parameters:
-    //   (pCreateInfo, pszParentDeviceInstance, cPropertyCount, pProperties,
-    //    cInterfaceCount, pInterfaces, pCallback, pContext, phSwDevice)
-    // ROOT CAUSE of the 2026-12-29 crash build: the P/Invoke declared only
-    // eight, omitting pszParentDeviceInstance and swapping count/array
-    // order, so native code read the DEVPROPERTY pointer as a parent
-    // instance-id string, the interface array as properties, the callback
-    // thunk as interfaces, and the out-pointer from garbage stack ->
-    // AccessViolation ~1-2s after launch, UI frozen first because Start
-    // also ran on the UI thread.
+    // swdevice.h SwDeviceCreate has EIGHT parameters (Microsoft Learn,
+    // nf-swdevice-swdevicecreate):
+    //   (pszEnumeratorName, pszParentDeviceInstance, pCreateInfo,
+    //    cPropertyCount, pProperties, pCallback, pContext, phSwDevice)
+    // There are NO interface parameters: device interfaces are registered
+    // AFTER the create callback via SwDeviceInterfaceRegister. Both prior
+    // builds declared invented signatures, so native code interpreted the
+    // create-info pointer as an enumerator string and the property count
+    // as a struct pointer -> crash / no device, every time. The API also
+    // requires Administrator access (same doc page); unelevated it fails
+    // with E_ACCESSDENIED and we report that honestly.
     [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern int SwDeviceCreate(
-        IntPtr createInfo, IntPtr parentDeviceInstance,
-        uint propertyCount, IntPtr properties,
-        uint interfaceCount, IntPtr interfaces,
+        string enumeratorName, string parentDeviceInstance,
+        IntPtr createInfo, uint propertyCount, IntPtr properties,
         SwDeviceCreateCallback callback, IntPtr context, out IntPtr device);
+
+    // HRESULT SwDeviceInterfaceRegister(HSWDEVICE, const GUID*,
+    //   PCWSTR pszReferenceString, ULONG cPropertyCount,
+    //   const DEVPROPERTY* pProperties, BOOL fEnabled,
+    //   PWSTR* ppszDeviceInterfaceId)  -- id freed with SwMemFree.
+    [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int SwDeviceInterfaceRegister(
+        IntPtr device, IntPtr interfaceClassGuid, IntPtr referenceString,
+        uint propertyCount, IntPtr properties, int enabled,
+        out IntPtr deviceInterfaceId);
+
+    [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+    private static extern void SwMemFree(IntPtr memory);
+
+    // HRESULT SwDeviceInterfaceSetState(HSWDEVICE, PCWSTR, BOOL)
+    [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int SwDeviceInterfaceSetState(
+        IntPtr device, string deviceInterfaceId, int enabled);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
     private static extern void SwDeviceClose(IntPtr device);
@@ -343,65 +389,53 @@ public sealed class MfVirtualCameraHost : IDisposable
             Marshal.WriteIntPtr(info, 16 + ptr * 4, AllocString("SnapCam Camera"));
             Marshal.WriteIntPtr(info, 16 + ptr * 5, AllocString("SnapCam Virtual Camera"));
 
-            // DEVPROPERTY: DEVPROPKEY{fmtid,pid} DEVPROPTYPE ULONG BufferSize PVOID Buffer
+            // DEVPROPERTY { DEVPROPCOMPKEY CompKey; DEVPROPTYPE Type;
+            //   ULONG BufferSize; PVOID Buffer; }, DEVPROPCOMPKEY
+            //   { DEVPROPKEY Key; DEVPROPSTORE Store; PCWSTR LocaleName; }
+            // x64 offsets: fmtid 0, pid 16, Store 20, LocaleName 24,
+            // Type 32, BufferSize 36, Buffer 40, size 48.
             IntPtr MakeProperty(string fmtid, uint pid, string value)
             {
-                int size = 16 + 4 + 4 + 4 + ptr + 8;
+                int size = 48;
                 IntPtr prop = Alloc(size);
                 for (int i = 0; i < size; i++) Marshal.WriteByte(prop, i, 0);
                 byte[] g = Guid.Parse(fmtid).ToByteArray();
                 Marshal.Copy(g, 0, prop, 16);
                 Marshal.WriteInt32(prop, 16, (int)pid);
-                Marshal.WriteInt32(prop, 20, (int)DevPropTypeString);
-                Marshal.WriteInt32(prop, 24, (value.Length + 1) * 2);
-                Marshal.WriteIntPtr(prop, 32, AllocString(value));
+                Marshal.WriteInt32(prop, 20, 0); // DEVPROP_STORE_SYSTEM
+                Marshal.WriteIntPtr(prop, 24, IntPtr.Zero); // LocaleName
+                Marshal.WriteInt32(prop, 32, (int)DevPropTypeString);
+                Marshal.WriteInt32(prop, 36, (value.Length + 1) * 2);
+                Marshal.WriteIntPtr(prop, 40, AllocString(value));
                 return prop;
             }
             IntPtr friendly = MakeProperty("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14, "SnapCam Camera");
-
-            // SW_DEVICE_INTERFACE_INFO: PCWSTR pszDeviceInterface;
-            // DEVPROPERTY* pProperties; ULONG PropertyCount;
-            IntPtr MakeInterface(string guid, IntPtr props, uint count)
-            {
-                IntPtr iface = Alloc(ptr * 3);
-                Marshal.WriteIntPtr(iface, 0, AllocString(guid));
-                Marshal.WriteIntPtr(iface, ptr, props);
-                Marshal.WriteInt32(iface, ptr * 2, (int)count);
-                return iface;
-            }
-            IntPtr ifaces = Alloc(ptr * 3 * 2);
-            IntPtr i1 = MakeInterface("{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", friendly, 1);
-            IntPtr i2 = MakeInterface("{E5323777-F976-4F5B-9B55-B94699C46E44}", friendly, 1);
-            for (int i = 0; i < ptr * 3; i++)
-            {
-                Marshal.WriteByte(ifaces, i, Marshal.ReadByte(i1, i));
-                Marshal.WriteByte(ifaces, ptr * 3 + i, Marshal.ReadByte(i2, i));
-            }
 
             _swCreated.Reset();
             _swCreateResult = unchecked((int)0x80004005); // E_FAIL until callback reports
             if (_swContextHandle.IsAllocated) _swContextHandle.Free();
             _swContextHandle = GCHandle.Alloc(this);
             CrashLog.Write("MfVirtualCamera", "Calling SwDeviceCreate");
-            int hr = SwDeviceCreate(info, IntPtr.Zero, 1, friendly, 2, ifaces,
+            int hr = SwDeviceCreate("SnapCam", @"HTREE\ROOT\0", info, 1, friendly,
                 s_swCallback, GCHandle.ToIntPtr(_swContextHandle), out _swDevice);
             CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate returned HRESULT=0x{hr:X8}");
             if (hr < 0 || _swDevice == IntPtr.Zero)
             {
-                LastError = $"SwDeviceCreate 0x{hr:X8}";
+                LastError = hr == unchecked((int)0x80070005)
+                    ? "SwDeviceCreate E_ACCESSDENIED (دسترسی مدیر لازم است)"
+                    : $"SwDeviceCreate 0x{hr:X8}";
                 CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate failed HRESULT=0x{hr:X8}");
-                LogMessage?.Invoke(this, $"ساخت دستگاه دوربین مجازی ناموفق بود: SwDeviceCreate 0x{hr:X8}");
+                LogMessage?.Invoke(this, $"ساخت دستگاه دوربین مجازی ناموفق بود: {LastError}");
                 Cleanup();
                 return;
             }
             bool callbackArrived = _swCreated.Wait(TimeSpan.FromSeconds(10));
             if (!callbackArrived)
             {
-                // Native creation may still complete and invoke the callback
-                // later. Do NOT close/free anything here: buffers, context
-                // handle and device handle stay rooted until Cleanup/Dispose,
-                // so a late callback can never touch freed memory. Degrade
-                // to DirectShow-only; the app stays alive.
+                // Native creation may still complete later. Do NOT close or
+                // free anything: buffers/context/device stay rooted until
+                // Cleanup/Dispose so a late callback cannot touch freed
+                // memory. Degrade to DirectShow-only; app stays alive.
                 LastError = "SwDeviceCreate callback timeout";
                 CrashLog.Write("MfVirtualCamera",
                     "SwDeviceCreate callback timeout after 10s; keeping buffers rooted, DirectShow-only");
@@ -415,6 +449,60 @@ public sealed class MfVirtualCameraHost : IDisposable
                 LogMessage?.Invoke(this, $"فعال‌سازی دستگاه دوربین مجازی ناموفق بود: 0x{_swCreateResult:X8}");
                 Cleanup();
                 return;
+            }
+
+            // Device exists; register the capture interfaces Frame Server
+            // enumerates and point each interface's Device Parameters at
+            // our IMFActivate CLSID (CustomCaptureSourceClsid, Microsoft
+            // Frame Server Custom Media Source doc). Without this there
+            // is a PnP device but no camera interface: Windows Camera
+            // sees nothing -- exactly the reported symptom. Register
+            // disabled, write registry, then enable.
+            foreach (string ifaceGuid in new[]
+                { "{E5323777-F976-4F5B-9B55-B94699C46E44}",   // KSCATEGORY_VIDEO_CAMERA
+                  "{65E8773D-8F56-11D0-A3B9-00A0C9223196}",   // KSCATEGORY_CAPTURE
+                  "{6994AD05-93EF-11D0-A3CC-00A0C9223196}" }) // KSCATEGORY_VIDEO
+            {
+                IntPtr guidPtr = Alloc(16);
+                Marshal.Copy(Guid.Parse(ifaceGuid).ToByteArray(), 0, guidPtr, 16);
+                hr = SwDeviceInterfaceRegister(_swDevice, guidPtr, IntPtr.Zero,
+                    1, friendly, 0, out IntPtr interfaceIdPtr);
+                CrashLog.Write("MfVirtualCamera",
+                    $"SwDeviceInterfaceRegister {ifaceGuid} HRESULT=0x{hr:X8}");
+                if (hr < 0 || interfaceIdPtr == IntPtr.Zero)
+                {
+                    LastError = $"SwDeviceInterfaceRegister {ifaceGuid} 0x{hr:X8}";
+                    LogMessage?.Invoke(this, $"ثبت رابط دوربین مجازی ناموفق بود: {LastError}");
+                    Cleanup();
+                    return;
+                }
+                string interfaceId = Marshal.PtrToStringUni(interfaceIdPtr) ?? "";
+                SwMemFree(interfaceIdPtr);
+                CrashLog.Write("MfVirtualCamera", $"Device interface: {interfaceId}");
+                try
+                {
+                    string regPath = @"SYSTEM\CurrentControlSet\Control\DeviceClasses\" + ifaceGuid
+                        + "\\" + interfaceId.Replace(@"\\?\", "##?#") + @"\#\Device Parameters";
+                    using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(regPath);
+                    key?.SetValue("FriendlyName", "SnapCam Camera");
+                    key?.SetValue("CLSID", "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"); // ProxyVCap
+                    key?.SetValue("CustomCaptureSourceClsid", DriverSetupService.MfVirtualCamClsid);
+                    CrashLog.Write("MfVirtualCamera", $"Device Parameters written: {regPath}");
+                    int hrEnable = SwDeviceInterfaceSetState(_swDevice, interfaceId, 1);
+                    CrashLog.Write("MfVirtualCamera",
+                        $"SwDeviceInterfaceSetState {ifaceGuid} HRESULT=0x{hrEnable:X8}");
+                    if (hrEnable < 0)
+                        throw new InvalidOperationException(
+                            $"SwDeviceInterfaceSetState 0x{hrEnable:X8}");
+                }
+                catch (Exception ex)
+                {
+                    LastError = $"CustomCaptureSourceClsid: {ex.Message}";
+                    CrashLog.Write("MfVirtualCamera", "Device Parameters write failed", ex);
+                    LogMessage?.Invoke(this, $"نوشتن تنظیمات رابط دوربین مجازی ناموفق بود: {ex.Message}");
+                    Cleanup();
+                    return;
+                }
             }
             _cameraStarted = true;
             IsStarted = true;

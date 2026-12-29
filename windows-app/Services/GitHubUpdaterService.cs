@@ -250,20 +250,22 @@ public sealed class GitHubUpdaterService : IDisposable
 
         string script = string.Join("\r\n",
             "@echo off",
+            "chcp 65001 >nul",
             "setlocal",
+            "set \"TRIES=0\"",
             $"set \"PID={pid}\"",
             $"set \"ZIP={downloadedZipPath}\"",
             $"set \"APPDIR={appDir}\"",
             $"set \"EXE={exePath}\"",
             ":waitloop",
-            "tasklist /FI \"PID eq %PID%\" 2>NUL | find \"%PID%\" >NUL",
-            "if \"%ERRORLEVEL%\"==\"0\" ( timeout /t 1 /nobreak >NUL & goto waitloop )",
+            "tasklist /FI \"PID eq %PID%\" /NH 2>NUL | findstr /R /C:\" %PID% \" >NUL",
+            "if \"%ERRORLEVEL%\"==\"0\" ( set /a TRIES+=1 & if %TRIES% LSS 60 ( timeout /t 1 /nobreak >NUL & goto waitloop ) )",
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -Path '%ZIP%' -DestinationPath '%APPDIR%' -Force\"",
             "start \"\" \"%EXE%\"",
             "endlocal",
             "exit /b 0"
         );
-        File.WriteAllText(scriptPath, script, System.Text.Encoding.ASCII);
+        File.WriteAllText(scriptPath, script, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         Process.Start(new ProcessStartInfo
         {

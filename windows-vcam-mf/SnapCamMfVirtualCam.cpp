@@ -172,6 +172,12 @@ STDMETHODIMP SnapCamMfActivate::ActivateObject(REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
     *ppv = nullptr;
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_source && m_source->IsShutdown()) {
+        // Frame Server may Shutdown the source directly; never hand the
+        // dead object out again (every call would return MF_E_SHUTDOWN).
+        m_source->Release();
+        m_source = nullptr;
+    }
     if (!m_source) {
         auto* source = new (std::nothrow) SnapCamMfSource();
         if (!source) return E_OUTOFMEMORY;
@@ -247,6 +253,16 @@ STDMETHODIMP SnapCamMfSource::QueryInterface(REFIID riid, void** ppv) {
         AddRef();
         return S_OK;
     }
+    if (riid == IID_IKsControl) {
+        *ppv = static_cast<IKsControl*>(this);
+        AddRef();
+        return S_OK;
+    }
+    if (riid == IID_IMFGetService) {
+        *ppv = static_cast<IMFGetService*>(this);
+        AddRef();
+        return S_OK;
+    }
     return E_NOINTERFACE;
 }
 
@@ -318,6 +334,10 @@ STDMETHODIMP SnapCamMfSource::Start(IMFPresentationDescriptor* /*pPresentationDe
     else { var.vt = VT_I8; var.hVal.QuadPart = 0; }
     hr = QueueEvent(MESourceStarted, GUID_NULL, S_OK, &var);
     if (SUCCEEDED(hr)) {
+        // Frame Server obtains the IMFMediaStream2 via MENewStream with
+        // the stream object; without it no samples are ever requested.
+        m_eventQueue->QueueEventParamUnk(MENewStream, GUID_NULL, S_OK,
+                                         static_cast<IMFMediaStream2*>(m_stream));
         m_stream->QueueEvent(MEStreamStarted, GUID_NULL, S_OK, &var);
     }
     return hr;
@@ -335,9 +355,9 @@ STDMETHODIMP SnapCamMfSource::Stop() {
 
 STDMETHODIMP SnapCamMfSource::Pause() {
     if (m_shutdown.load()) return MF_E_SHUTDOWN;
-    // Live source: keep delivering frames; report paused state only.
-    if (m_stream) m_stream->QueueEvent(MEStreamPaused, GUID_NULL, S_OK, nullptr);
-    return QueueEvent(MESourcePaused, GUID_NULL, S_OK, nullptr);
+    // Frame Server custom media source contract: Pause is not a valid
+    // transition for a live capture source.
+    return MF_E_INVALID_STATE_TRANSITION;
 }
 
 STDMETHODIMP SnapCamMfSource::Shutdown() {
@@ -378,6 +398,29 @@ STDMETHODIMP SnapCamMfSource::GetStreamAttributes(DWORD dwStreamIdentifier,
     if (dwStreamIdentifier != 0) return MF_E_INVALIDSTREAMNUMBER;
     return m_stream->Descriptor()->QueryInterface(IID_IMFAttributes,
                                                   reinterpret_cast<void**>(ppAttributes));
+}
+
+STDMETHODIMP SnapCamMfSource::KsProperty(PKSPROPERTY, ULONG, LPVOID, ULONG,
+                                         ULONG* pulBytesReturned) {
+    if (pulBytesReturned) *pulBytesReturned = 0;
+    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
+}
+
+STDMETHODIMP SnapCamMfSource::KsMethod(PKSMETHOD, ULONG, LPVOID, ULONG,
+                                       ULONG* pulBytesReturned) {
+    if (pulBytesReturned) *pulBytesReturned = 0;
+    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
+}
+
+STDMETHODIMP SnapCamMfSource::KsEvent(PKSEVENT, ULONG, LPVOID, ULONG,
+                                      ULONG* pulBytesReturned) {
+    if (pulBytesReturned) *pulBytesReturned = 0;
+    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
+}
+
+STDMETHODIMP SnapCamMfSource::GetService(REFGUID, REFIID, LPVOID* ppvObject) {
+    if (ppvObject) *ppvObject = nullptr;
+    return MF_E_UNSUPPORTED_SERVICE;
 }
 
 // ------------------------------------------------------------------ Stream
@@ -794,6 +837,9 @@ void SnapCamMfStream::FillNv12(BYTE* dest, uint32_t width, uint32_t height) {
 }
 
 // ------------------------------------------------------------ Class factory
+
+SnapCamMfClassFactory::SnapCamMfClassFactory() { g_dllRefCount.fetch_add(1); }
+SnapCamMfClassFactory::~SnapCamMfClassFactory() { g_dllRefCount.fetch_sub(1); }
 
 STDMETHODIMP SnapCamMfClassFactory::QueryInterface(REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;

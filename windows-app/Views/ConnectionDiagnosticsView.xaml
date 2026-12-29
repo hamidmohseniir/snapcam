@@ -70,7 +70,7 @@
                     </TextBlock>
                     <TextBlock FontSize="12.5" Margin="0,2">
                         <Run Text="تأخیر تخمینی: " Foreground="{StaticResource TextMutedBrush}" />
-                        <Run Text="&lt; 8 ms" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                        <Run Text="اندازه‌گیری نشده" />
                     </TextBlock>
                     <Button Style="{StaticResource OutlineButton}" Content="بررسی مجدد کابل USB" Margin="0,12,0,0" Click="RecheckUsb_Click" />
                 </StackPanel>
@@ -81,7 +81,7 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
                         <Border x:Name="InternetPill" DockPanel.Dock="Left" Style="{StaticResource ConnectedPill}">
-                            <TextBlock x:Name="InternetStatusText" Text="آماده استفاده" FontSize="11.5" Foreground="{StaticResource EmeraldDeepBrush}" />
+                            <TextBlock x:Name="InternetStatusText" Text="در دست توسعه" FontSize="11.5" Foreground="{StaticResource EmeraldDeepBrush}" />
                         </Border>
                         <TextBlock Text="اینترنت راه دور" FontSize="14.5" FontWeight="Bold" />
                     </DockPanel>
@@ -91,7 +91,7 @@
                     </TextBlock>
                     <TextBlock FontSize="12.5" Margin="0,2">
                         <Run Text="رمزنگاری: " Foreground="{StaticResource TextMutedBrush}" />
-                        <Run Text="DTLS / SRTP" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                        <Run Text="در دست توسعه" />
                     </TextBlock>
                     <Button Style="{StaticResource MintButton}" Content="ایجاد کد اتاق جدید" Margin="0,12,0,0" Click="NewRoom_Click" />
                 </StackPanel>

@@ -264,7 +264,18 @@ public sealed class LanReceiverService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
-                if (!_authenticated) continue;
+                if (!_authenticated)
+                {
+                    // An idle unauthenticated client must not block the
+                    // single accept loop (and the real phone) forever.
+                    if (++tick >= 5)
+                    {
+                        LogMessage?.Invoke(this, "اتصال بدون احراز هویت به دلیل مهلت بسته شد.");
+                        DisconnectClient();
+                        break;
+                    }
+                    continue;
+                }
                 if (++tick % 2 == 0)
                 {
                     try { await SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Ping }, ct); }

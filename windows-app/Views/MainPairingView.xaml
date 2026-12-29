@@ -144,15 +144,15 @@
                                     <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="کیفیت سیگنال" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
                                         <TextBlock FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Left">
-                                            <Run Text="عالی " />
-                                            <Run Text="(5 GHz)" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
+                                            <Run Text="نامشخص" />
+                                            
                                         </TextBlock>
                                     </DockPanel>
                                     <DockPanel>
                                         <TextBlock Text="برنامهٔ مصرف‌کننده" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
                                         <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" HorizontalAlignment="Left">
-                                            <Run Text="در حال استفاده در " />
-                                            <Run Text="Chrome" FlowDirection="LeftToRight" />
+                                            <Run Text="نامشخص" />
+                                            
                                         </TextBlock>
                                     </DockPanel>
                                 </StackPanel>

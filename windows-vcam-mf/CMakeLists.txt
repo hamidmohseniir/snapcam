@@ -8,6 +8,7 @@ add_library(SnapCamMfVirtualCam SHARED
     SnapCamMfVirtualCam.cpp
     SnapCamMfVirtualCam.h
     SnapCamMfVirtualCam.def
+    version.rc
     ../windows-vcam/SharedFrameBuffer.h
 )
 
@@ -25,7 +26,7 @@ target_compile_definitions(SnapCamMfVirtualCam PRIVATE
 if(MSVC)
     target_compile_options(SnapCamMfVirtualCam PRIVATE /W4 /permissive- /EHsc /utf-8)
     set_property(TARGET SnapCamMfVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 target_link_libraries(SnapCamMfVirtualCam PRIVATE

@@ -9,6 +9,7 @@ add_library(SnapCamVirtualCam SHARED
     SnapCamVirtualCam.h
     SharedFrameBuffer.h
     SnapCamVirtualCam.def
+    version.rc
 )
 
 target_compile_definitions(SnapCamVirtualCam PRIVATE
@@ -27,7 +28,7 @@ if(MSVC)
         /utf-8
     )
     set_property(TARGET SnapCamVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
 endif()
 

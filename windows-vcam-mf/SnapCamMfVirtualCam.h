@@ -5,6 +5,8 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfobjects.h>
+#include <ks.h>
+#include <ksmedia.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -78,7 +80,7 @@ private:
     std::mutex m_mutex;
 };
 
-class SnapCamMfSource final : public IMFMediaSourceEx {
+class SnapCamMfSource final : public IMFMediaSourceEx, public IKsControl, public IMFGetService {
 public:
     SnapCamMfSource();
     ~SnapCamMfSource();
@@ -111,6 +113,20 @@ public:
     STDMETHODIMP GetStreamAttributes(DWORD dwStreamIdentifier, IMFAttributes** ppAttributes) override;
     // Note: IMFMediaSourceEx has no SetStreamState; stream state is set
     // through IMFMediaStream2::SetStreamState on the stream object.
+
+    // IKsControl (required by Frame Server custom media source contract)
+    STDMETHODIMP KsProperty(PKSPROPERTY pProperty, ULONG ulPropertyLength,
+                            LPVOID pvPropertyData, ULONG ulDataLength,
+                            ULONG* pulBytesReturned) override;
+    STDMETHODIMP KsMethod(PKSMETHOD pMethod, ULONG ulMethodLength,
+                          LPVOID pvMethodData, ULONG ulDataLength,
+                          ULONG* pulBytesReturned) override;
+    STDMETHODIMP KsEvent(PKSEVENT pEvent, ULONG ulEventLength,
+                         LPVOID pvEventData, ULONG ulDataLength,
+                         ULONG* pulBytesReturned) override;
+
+    // IMFGetService (required by Frame Server custom media source contract)
+    STDMETHODIMP GetService(REFGUID guidService, REFIID riid, LPVOID* ppvObject) override;
 
     bool IsShutdown() const { return m_shutdown.load(); }
     LONGLONG Elapsed100ns() const;
@@ -185,6 +201,8 @@ private:
 
 class SnapCamMfClassFactory final : public IClassFactory {
 public:
+    SnapCamMfClassFactory();
+    ~SnapCamMfClassFactory();
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override;
     STDMETHODIMP_(ULONG) AddRef() override;
     STDMETHODIMP_(ULONG) Release() override;

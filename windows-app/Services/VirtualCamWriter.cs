@@ -156,7 +156,7 @@ public sealed class VirtualCamWriter : IDisposable
         if (width == 0 || height == 0 || width > MaxWidth || height > MaxHeight ||
             stride < width * (format == PixelFormat.Rgb24 ? 3u : format == PixelFormat.Nv12 ? 1u : 4u) ||
             frameData.Length > SlotPayloadSize ||
-            (long)stride * height > frameData.Length)
+            (long)stride * (format == PixelFormat.Nv12 ? height * 3 / 2 : height) > frameData.Length)
             return; // drop malformed frame instead of corrupting shared memory
         if (_accessor == null) Initialize();
 
@@ -223,8 +223,12 @@ public sealed class VirtualCamWriter : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
+        // Clear connected/paused BEFORE marking disposed: SetStateFlags
+        // early-returns once _disposed is set, so the old order left the
+        // shared header claiming "connected" forever after app exit and
+        // consumers kept showing the last frame instead of placeholder.
         try { SetStateFlags(false, false); } catch { /* ignore on shutdown */ }
+        _disposed = true;
         _frameEvent?.Dispose();
         _globalFrameEvent?.Dispose();
         _globalAccessor?.Dispose();
