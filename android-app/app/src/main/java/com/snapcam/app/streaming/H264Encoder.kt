@@ -93,7 +93,7 @@ class H264Encoder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DEFAULT_I_FRAME_INTERVAL_SEC)
             setInteger(
                 MediaFormat.KEY_BITRATE_MODE,
-                MediaCodecInfo.CodecCapabilities.BITRATE_MODE_CBR
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
             )
             // Low-latency real-time priority
             setInteger(MediaFormat.KEY_PRIORITY, 0)
