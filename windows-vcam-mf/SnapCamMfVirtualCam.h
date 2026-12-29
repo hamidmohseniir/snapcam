@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <mfapi.h>
+#include <mferror.h>
 #include <mfidl.h>
 #include <mfobjects.h>
 #include <atomic>
@@ -108,7 +109,8 @@ public:
     STDMETHODIMP SetD3DManager(IUnknown* pManager) override;
     STDMETHODIMP GetSourceAttributes(IMFAttributes** ppAttributes) override;
     STDMETHODIMP GetStreamAttributes(DWORD dwStreamIdentifier, IMFAttributes** ppAttributes) override;
-    STDMETHODIMP SetStreamState(DWORD dwStreamIdentifier, MF_STREAM_STATE value) override;
+    // Note: IMFMediaSourceEx has no SetStreamState; stream state is set
+    // through IMFMediaStream2::SetStreamState on the stream object.
 
     bool IsShutdown() const { return m_shutdown.load(); }
     LONGLONG Elapsed100ns() const;

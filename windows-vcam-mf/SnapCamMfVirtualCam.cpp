@@ -380,12 +380,6 @@ STDMETHODIMP SnapCamMfSource::GetStreamAttributes(DWORD dwStreamIdentifier,
                                                   reinterpret_cast<void**>(ppAttributes));
 }
 
-STDMETHODIMP SnapCamMfSource::SetStreamState(DWORD dwStreamIdentifier, MF_STREAM_STATE value) {
-    if (m_shutdown.load() || !m_stream) return MF_E_SHUTDOWN;
-    if (dwStreamIdentifier != 0) return MF_E_INVALIDSTREAMNUMBER;
-    return m_stream->SetStreamState(value);
-}
-
 // ------------------------------------------------------------------ Stream
 
 SnapCamMfStream::SnapCamMfStream(SnapCamMfSource* source) : m_source(source) {
