@@ -6,6 +6,8 @@ namespace SnapCam.Windows.Services;
 
 public sealed record DriverHealthStatus(
     bool IsVirtualCamRegistered,
+    bool NeedsDriverRepair,
+    string? RegisteredDllPath,
     bool IsFirewallRuleAllowed,
     bool IsAdbAvailable,
     string DllPath,
@@ -27,19 +29,35 @@ public sealed class DriverSetupService
         return File.Exists(sibling) ? sibling : local;
     }
 
-    public bool IsVirtualCamRegistered()
+    public string? RegisteredDllPath()
     {
         try
         {
             using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{VirtualCamClsid}\InprocServer32");
             string? path = key?.GetValue(null) as string;
-            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+            return string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
         }
-        catch
-        {
-            return false;
-        }
+        catch { return null; }
     }
+
+    private static string NormalizePath(string path)
+    {
+        try { return Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'))); }
+        catch { return path.Trim().Trim('"'); }
+    }
+
+    /// <summary>True only when the registered InprocServer32 DLL is this app's own DLL.
+    /// A registration pointing at an old version folder (v1.0.0 while v1.0.2 runs)
+    /// counts as not registered and needs repair.</summary>
+    public bool IsVirtualCamRegistered()
+    {
+        string? registered = RegisteredDllPath();
+        if (string.IsNullOrWhiteSpace(registered) || !File.Exists(registered)) return false;
+        return string.Equals(NormalizePath(registered), NormalizePath(ResolveDllPath()),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool NeedsDriverRepair() => !IsVirtualCamRegistered();
 
     public async Task<bool> IsFirewallRuleAllowedAsync(int port = 8443, CancellationToken ct = default)
     {
@@ -67,9 +85,11 @@ public sealed class DriverSetupService
             });
             if (proc == null) return (false, "اجرای regsvr32 لغو شد.");
             await proc.WaitForExitAsync(ct);
-            return proc.ExitCode == 0
-                ? (true, "درایور دوربین مجازی با موفقیت ثبت شد.")
-                : (false, $"ثبت درایور با کد خطای {proc.ExitCode} متوقف شد.");
+            if (proc.ExitCode != 0)
+                return (false, $"ثبت درایور با کد خطای {proc.ExitCode} متوقف شد.");
+            return IsVirtualCamRegistered()
+                ? (true, "درایور دوربین مجازی نسخه فعلی با موفقیت ثبت و مسیر آن تأیید شد.")
+                : (false, $"ثبت انجام شد ولی مسیر رجیستری هنوز با DLL نسخه فعلی یکی نیست: {RegisteredDllPath() ?? "نامشخص"}");
         }
         catch (Exception ex)
         {
@@ -106,7 +126,7 @@ public sealed class DriverSetupService
         bool fw = await IsFirewallRuleAllowedAsync(port, ct);
         bool adbOk = await adb.CheckAdbAvailableAsync(ct);
         int ready = (dll ? 1 : 0) + (fw ? 1 : 0) + (adbOk ? 1 : 0);
-        return new DriverHealthStatus(dll, fw, adbOk, ResolveDllPath(), $"{ready} از ۳ مورد آماده است");
+        return new DriverHealthStatus(dll, !dll, RegisteredDllPath(), fw, adbOk, ResolveDllPath(), dll ? $"{ready} از ۳ مورد آماده است" : "درایور نیاز به تعمیر دارد: DLL ثبت‌شده با نسخه فعلی یکی نیست");
     }
 
     private static async Task<(bool Ok, string Output)> RunCommandAsync(string fileName, string args, CancellationToken ct)

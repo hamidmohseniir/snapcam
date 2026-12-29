@@ -19,7 +19,7 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
     {
         var status = await _state.DriverSetup.CheckAllAsync(_state.UsbAdb, _state.Config.DefaultPort);
         SummaryText.Text = status.SummaryMessage;
-        DllStatusText.Text = status.IsVirtualCamRegistered ? "فعال و ثبت‌شده" : "ثبت نشده";
+        DllStatusText.Text = status.IsVirtualCamRegistered ? "فعال و ثبت‌شده" : "نیاز به تعمیر — مسیر DLL قدیمی است";
         DllPill.Style = (Style)FindResource(status.IsVirtualCamRegistered ? "ConnectedPill" : "ErrorPill");
 
         FwStatusText.Text = status.IsFirewallRuleAllowed ? "مجاز" : "نیاز به مجوز";

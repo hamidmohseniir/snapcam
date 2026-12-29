@@ -80,8 +80,8 @@
             <Border Grid.Column="4" Style="{StaticResource LightCard}">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
-                        <Border DockPanel.Dock="Left" Style="{StaticResource ConnectedPill}">
-                            <TextBlock Text="آماده استفاده" FontSize="11.5" Foreground="{StaticResource EmeraldDeepBrush}" />
+                        <Border x:Name="InternetPill" DockPanel.Dock="Left" Style="{StaticResource ConnectedPill}">
+                            <TextBlock x:Name="InternetStatusText" Text="آماده استفاده" FontSize="11.5" Foreground="{StaticResource EmeraldDeepBrush}" />
                         </Border>
                         <TextBlock Text="اینترنت راه دور" FontSize="14.5" FontWeight="Bold" />
                     </DockPanel>

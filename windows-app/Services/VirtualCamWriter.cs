@@ -71,7 +71,7 @@ public sealed class VirtualCamWriter : IDisposable
             TotalMemorySize,
             MemoryMappedFileAccess.ReadWrite);
         _accessor = _mmf.CreateViewAccessor(0, TotalMemorySize, MemoryMappedFileAccess.ReadWrite);
-        _frameEvent = new EventWaitHandle(false, EventResetMode.AutoReset, FrameReadyEventName);
+        _frameEvent = new EventWaitHandle(false, EventResetMode.ManualReset, FrameReadyEventName) // manual-reset pulse: every consumer (OBS+Chrome+...) wakes, not just one;
 
         var header = new SharedHeader
         {
@@ -151,7 +151,7 @@ public sealed class VirtualCamWriter : IDisposable
 
         _accessor!.Write(0, ref header);
         _writeSlot = nextSlot;
-        _frameEvent?.Set();
+        _frameEvent?.Set(); _frameEvent?.Reset(); // pulse all waiting consumers
         }
     }
 
@@ -167,7 +167,7 @@ public sealed class VirtualCamWriter : IDisposable
         header.Flags = flags;
         header.Timestamp100ns = DateTime.UtcNow.Ticks;
         _accessor.Write(0, ref header);
-        _frameEvent?.Set();
+        _frameEvent?.Set(); _frameEvent?.Reset(); // pulse all waiting consumers
         }
     }
 

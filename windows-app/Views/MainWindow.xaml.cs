@@ -50,7 +50,7 @@ public partial class MainWindow : Window
         bool registered = _state.DriverSetup.IsVirtualCamRegistered();
         VirtualCamPill.Style = (Style)FindResource(registered ? "ConnectedPill" : "ErrorPill");
         VirtualCamDot.Fill = (System.Windows.Media.Brush)FindResource(registered ? "StatusConnectedBrush" : "StatusErrorBrush");
-        VirtualCamPillText.Text = registered ? "دوربین مجازی فعال" : "دوربین مجازی ثبت نشده";
+        VirtualCamPillText.Text = registered ? "دوربین مجازی فعال" : "دوربین مجازی نیاز به تعمیر";
         VirtualCamPillText.Foreground = (System.Windows.Media.Brush)FindResource(registered ? "EmeraldDeepBrush" : "StatusErrorBrush");
         if (_state.IsPhoneConnected)
         {

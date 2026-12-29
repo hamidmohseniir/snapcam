@@ -81,6 +81,7 @@ public sealed class LanReceiverService : IDisposable
     public async Task SendControlAsync(ControlEnvelope envelope, CancellationToken ct = default)
     {
         if (_stream == null || !IsClientConnected) return;
+        envelope.RequestId ??= Guid.NewGuid().ToString();
         envelope.Token = PairingToken;
         envelope.TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(envelope);
@@ -123,6 +124,12 @@ public sealed class LanReceiverService : IDisposable
                 await ReadClientLoopAsync(_stream, ct);
             }
             catch (OperationCanceledException) { break; }
+            catch (Exception ex) when (ex is System.IO.IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+            {
+                // Normal phone disconnect / socket close is not an error.
+                LogMessage?.Invoke(this, "اتصال گوشی به‌صورت عادی قطع شد.");
+                DisconnectClient();
+            }
             catch (Exception ex)
             {
                 LogMessage?.Invoke(this, $"خطای اتصال LAN: {ex.Message}");

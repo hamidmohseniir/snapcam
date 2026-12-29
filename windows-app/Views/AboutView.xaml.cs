@@ -7,6 +7,11 @@ namespace SnapCam.Windows.Views;
 
 public partial class AboutView : System.Windows.Controls.UserControl
 {
+    private static string AppVersion()
+    {
+        var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        return v == null ? "1.0.2" : $"{v.Major}.{v.Minor}.{v.Build}";
+    }
     private readonly AppState _state;
     private readonly Action _openUpdaterModal;
 
@@ -15,7 +20,7 @@ public partial class AboutView : System.Windows.Controls.UserControl
         _state = state;
         _openUpdaterModal = openUpdaterModal;
         InitializeComponent();
-        VersionBadgeText.Text = $"v{state.Config.CurrentVersion}";
+        VersionBadgeText.Text = $"v{AppVersion()}";
     }
 
     private string RepoUrl => $"https://github.com/{_state.Config.GitHubOwner}/{_state.Config.GitHubRepo}";
@@ -34,7 +39,7 @@ public partial class AboutView : System.Windows.Controls.UserControl
     private void CopySpecs_Click(object sender, RoutedEventArgs e)
     {
         string specs =
-            $"SnapCam Windows v{_state.Config.CurrentVersion}\n" +
+            $"SnapCam Windows v{AppVersion()}\n" +
             $"OS: {RuntimeInformation.OSDescription}\n" +
             $"Arch: {RuntimeInformation.OSArchitecture}\n" +
             $"Runtime: {RuntimeInformation.FrameworkDescription}\n" +

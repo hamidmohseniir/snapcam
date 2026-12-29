@@ -19,6 +19,11 @@ public partial class ConnectionDiagnosticsView : System.Windows.Controls.UserCon
         LanIpRun.Text = state.LanReceiver.LocalIpAddress;
         LanPortRun.Text = state.LanReceiver.Port.ToString();
         RoomCodeRun.Text = state.Signaling.RoomCode;
+        if (state.Config.SignalingWorkerUrl.Contains("YOUR_SUBDOMAIN", System.StringComparison.OrdinalIgnoreCase))
+        {
+            InternetStatusText.Text = "پیکربندی نشده";
+            InternetPill.Style = (Style)FindResource("WaitingPill");
+        }
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => UpdateTelemetry();
@@ -34,9 +39,9 @@ public partial class ConnectionDiagnosticsView : System.Windows.Controls.UserCon
     {
         var snap = _state.TransformPipeline.GetSnapshot();
         LatencyKpi.Text = $"{snap.LatencyMs:0} ms";
-        FpsKpi.Text = $"{snap.Fps:0.0}";
-        BitrateKpi.Text = $"{snap.BitrateMbps:0.0} Mbps";
-        LossKpi.Text = $"{snap.PacketLossPercent:0.00}%";
+        FpsKpi.Text = snap.Fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        BitrateKpi.Text = snap.BitrateMbps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " Mbps";
+        LossKpi.Text = snap.PacketLossPercent.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "%";
 
         WifiStatusText.Text = _state.IsPhoneConnected ? "متصل · فعال" : "در حال شنود";
         WifiPill.Style = (Style)FindResource(_state.IsPhoneConnected ? "ConnectedPill" : "WaitingPill");

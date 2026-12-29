@@ -89,6 +89,12 @@ public sealed class FrameTransformPipeline
     {
         lock (_lock)
         {
+            // Decay stale values when no frames arrived for over 2 seconds,
+            // so diagnostics never keep showing an old FPS/bitrate.
+            if ((DateTime.UtcNow - _windowStart).TotalSeconds > 2.0 && _framesInWindow == 0)
+            {
+                _lastFps = 0; _lastBitrateMbps = 0;
+            }
             var history = new double[_latencyCount];
             int start = (_latencyIndex - _latencyCount + _latencyRing.Length) % _latencyRing.Length;
             for (int i = 0; i < _latencyCount; i++)
