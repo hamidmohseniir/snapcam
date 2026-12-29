@@ -37,7 +37,7 @@ public sealed class SettingsService
                 if (cfg != null)
                 {
                     if (cfg.DefaultPort is < 1024 or > 65535) cfg.DefaultPort = 8443;
-                    if (string.IsNullOrWhiteSpace(cfg.CurrentVersion)) cfg.CurrentVersion = "1.0.3";
+                    if (string.IsNullOrWhiteSpace(cfg.CurrentVersion)) cfg.CurrentVersion = "1.0.4";
                     return cfg;
                 }
             }

@@ -111,28 +111,13 @@ public sealed class DriverSetupService
         catch { return false; }
     }
 
-    /// <summary>Version-based freshness: every rebuild changes DLL bytes,
-    /// so a hash check forced repair+UAC on every app update. Compare the
-    /// file version resource instead; DLLs without version info count as
-    /// matching when the registered path is correct (repair still copies
-    /// the bundled DLL over).</summary>
-    private static bool VersionsMatch(string a, string b)
-    {
-        try
-        {
-            string? va = FileVersionInfo.GetVersionInfo(a).FileVersion;
-            string? vb = FileVersionInfo.GetVersionInfo(b).FileVersion;
-            // Fail closed: native DLLs now carry VERSIONINFO 1.0.3.0, so a
-            // missing version means a stale pre-versioning DLL in ProgramData
-            // that must be repaired, not silently trusted forever.
-            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return false;
-            return string.Equals(va.Trim(), vb.Trim(), StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
-    }
-
     /// <summary>True only when the MF CLSID points at the ProgramData copy
-    /// and that copy's version matches the bundled DLL.</summary>
+    /// and that copy is byte-identical to the bundled DLL. Version equality
+    /// is NOT freshness: same-version rebuilds (v1.0.3 audit fixes) left the
+    /// pre-audit DLL in ProgramData reporting "healthy" by version while
+    /// Frame Server kept loading the old media source, so the MF fix never
+    /// reached the device. Hash comparison makes repair trigger exactly
+    /// when the installed copy differs from what this build ships.</summary>
     public bool IsMfVirtualCamRegistered()
     {
         string? registered = RegisteredMfDllPath();
@@ -141,7 +126,7 @@ public sealed class DriverSetupService
                 StringComparison.OrdinalIgnoreCase))
             return false;
         string bundled = ResolveMfDllPath();
-        return !File.Exists(bundled) || VersionsMatch(bundled, registered);
+        return File.Exists(bundled) && FilesIdentical(bundled, registered);
     }
 
     public bool NeedsDriverRepair() => !IsVirtualCamRegistered() || !IsMfVirtualCamRegistered();

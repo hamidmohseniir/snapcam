@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         {
             ConnectionPill.Style = (Style)FindResource("WaitingPill");
             ConnectionDot.Fill = (System.Windows.Media.Brush)FindResource("StatusWaitingBrush");
-            ConnectionPillText.Text = "آماده برای اتصال";
+            ConnectionPillText.Text = _state.LanReceiver.IsListening ? "آماده برای اتصال" : "در انتظار آزادشدن پورت";
             ConnectionPillText.Foreground = (System.Windows.Media.Brush)FindResource("StatusWaitingBrush");
         }
     }
