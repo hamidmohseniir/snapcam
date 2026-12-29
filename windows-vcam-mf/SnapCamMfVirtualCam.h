@@ -129,11 +129,13 @@ public:
     STDMETHODIMP GetService(REFGUID guidService, REFIID riid, LPVOID* ppvObject) override;
 
     bool IsShutdown() const { return m_shutdown.load(); }
-    LONGLONG Elapsed100ns() const;
+    HRESULT SetSourceAttributes(IMFAttributes* attrs);
 
 private:
     std::atomic<ULONG> m_refCount{1};
     IMFMediaEventQueue* m_eventQueue{nullptr};
+    IMFAttributes* m_sourceAttributes{nullptr};
+    bool m_streamAnnounced{false};
     SnapCamMfStream* m_stream{nullptr};
     std::atomic<bool> m_shutdown{false};
     std::atomic<bool> m_running{false};
@@ -181,7 +183,7 @@ private:
     void FillPlaceholder(BYTE* dest, uint32_t width, uint32_t height);
 
     std::atomic<ULONG> m_refCount{1};
-    SnapCamMfSource* m_source{nullptr}; // not AddRef'ed; source owns stream
+    SnapCamMfSource* m_source{nullptr}; // AddRef'ed: stream may outlive source refs held by Frame Server
     IMFMediaEventQueue* m_eventQueue{nullptr};
     IMFStreamDescriptor* m_descriptor{nullptr};
     std::atomic<MF_STREAM_STATE> m_state{MF_STREAM_STATE_STOPPED};

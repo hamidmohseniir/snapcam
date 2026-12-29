@@ -34,7 +34,12 @@ public sealed class SettingsService
             if (File.Exists(path))
             {
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts);
-                if (cfg != null) return cfg;
+                if (cfg != null)
+                {
+                    if (cfg.DefaultPort is < 1024 or > 65535) cfg.DefaultPort = 8443;
+                    if (string.IsNullOrWhiteSpace(cfg.CurrentVersion)) cfg.CurrentVersion = "1.0.3";
+                    return cfg;
+                }
             }
         }
         catch { /* fallback to defaults */ }
@@ -57,6 +62,9 @@ public sealed class SettingsService
 
     public void SaveSettings(AppSettings settings)
     {
-        File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(settings, JsonOpts));
+        // Atomic: a crash mid-write must not corrupt settings.json.
+        string tmp = SettingsFilePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOpts));
+        File.Move(tmp, SettingsFilePath, overwrite: true);
     }
 }

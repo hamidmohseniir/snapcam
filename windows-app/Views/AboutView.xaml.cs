@@ -10,7 +10,7 @@ public partial class AboutView : System.Windows.Controls.UserControl
     private static string AppVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v == null ? "1.0.2" : $"{v.Major}.{v.Minor}.{v.Build}";
+        return v == null ? "1.0.3" : $"{v.Major}.{v.Minor}.{v.Build}";
     }
     private readonly AppState _state;
     private readonly Action _openUpdaterModal;

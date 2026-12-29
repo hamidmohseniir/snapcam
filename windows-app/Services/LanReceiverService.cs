@@ -77,7 +77,9 @@ public sealed class LanReceiverService : IDisposable
         _listener = new TcpListener(IPAddress.Any, _port);
         // Allow quick restart after close (TIME_WAIT) instead of failing
         // with "only one usage of each socket address".
-        _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        // No ReuseAddress: on Windows it lets another process bind the
+        // same port simultaneously and intercept the phone stream.
+        _listener.Server.ExclusiveAddressUse = true;
         try
         {
             _listener.Start();

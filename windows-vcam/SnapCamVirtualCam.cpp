@@ -736,6 +736,16 @@ bool SnapCamOutputPin::EnsureSharedMemory() {
     }
     if (!m_mmfHandle) return false;
     m_mmfView = static_cast<uint8_t*>(MapViewOfFile(m_mmfHandle, FILE_MAP_READ, 0, 0, 0));
+    if (m_mmfView) {
+        // Never read past the real mapping: a smaller pre-existing
+        // section with our name would crash the consumer process.
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(m_mmfView, &mbi, sizeof(mbi)) ||
+            mbi.RegionSize < snapcam::kTotalSharedMemorySize) {
+            UnmapViewOfFile(m_mmfView);
+            m_mmfView = nullptr;
+        }
+    }
     if (!m_mmfView) {
         CloseHandle(m_mmfHandle);
         m_mmfHandle = nullptr;
@@ -785,29 +795,84 @@ void SnapCamOutputPin::FillPlaceholderFrame(BYTE* dest, uint32_t w, uint32_t h, 
 
 void SnapCamOutputPin::CopyFromShared(BYTE* dest, uint32_t w, uint32_t h, const GUID& subtype,
                                       const snapcam::SharedHeader& hdr, const uint8_t* src) {
+    // General converter: any source size/format -> negotiated size/format
+    // with aspect-preserving letterbox. The old code required exact
+    // dimension+format equality, so e.g. a 720p phone with Chrome/OBS
+    // negotiating 1080p (or NV12) showed placeholder forever.
     const auto fmt = static_cast<snapcam::PixelFormat>(hdr.pixelFormat);
-    if (subtype == MEDIASUBTYPE_RGB24 && fmt == snapcam::PixelFormat::Rgb24 &&
-        hdr.width == w && hdr.height == h) {
-        std::memcpy(dest, src, static_cast<size_t>(w) * h * 3);
-        return;
-    }
-    if (subtype == MEDIASUBTYPE_NV12 && fmt == snapcam::PixelFormat::Nv12 &&
-        hdr.width == w && hdr.height == h) {
-        std::memcpy(dest, src, static_cast<size_t>(w) * h * 3 / 2);
-        return;
-    }
-    if (subtype == MEDIASUBTYPE_RGB24 && fmt == snapcam::PixelFormat::Bgra32 &&
-        hdr.width == w && hdr.height == h) {
-        const size_t pixels = static_cast<size_t>(w) * h;
-        for (size_t i = 0; i < pixels; ++i) {
-            dest[i * 3 + 0] = src[i * 4 + 0];
-            dest[i * 3 + 1] = src[i * 4 + 1];
-            dest[i * 3 + 2] = src[i * 4 + 2];
+    auto srcPixel = [&](uint32_t sx, uint32_t sy, int& r, int& g, int& b) {
+        if (fmt == snapcam::PixelFormat::Bgra32) {
+            const uint8_t* px = src + static_cast<size_t>(sy) * hdr.stride + sx * 4;
+            b = px[0]; g = px[1]; r = px[2];
+        } else if (fmt == snapcam::PixelFormat::Rgb24) {
+            const uint8_t* px = src + static_cast<size_t>(sy) * hdr.stride + sx * 3;
+            b = px[0]; g = px[1]; r = px[2];
+        } else { // Nv12 -> approximate RGB (BT.601 limited)
+            const uint8_t* yPlane = src;
+            const uint8_t* uvPlane = src + static_cast<size_t>(hdr.stride) * hdr.height;
+            int yy = yPlane[static_cast<size_t>(sy) * hdr.stride + sx];
+            const uint8_t* uv = uvPlane + static_cast<size_t>(sy / 2) * hdr.stride + (sx / 2) * 2;
+            int u = uv[0] - 128, v = uv[1] - 128;
+            int c = yy - 16;
+            r = (298 * c + 409 * v + 128) >> 8;
+            g = (298 * c - 100 * u - 208 * v + 128) >> 8;
+            b = (298 * c + 516 * u + 128) >> 8;
+            r = r < 0 ? 0 : (r > 255 ? 255 : r);
+            g = g < 0 ? 0 : (g > 255 ? 255 : g);
+            b = b < 0 ? 0 : (b > 255 ? 255 : b);
         }
-        return;
-    }
-    // Fallback if dimensions or pixel format are mid-transition
+    };
+    // Letterbox geometry
+    double scale = std::min(static_cast<double>(w) / hdr.width,
+                            static_cast<double>(h) / hdr.height);
+    uint32_t dw = static_cast<uint32_t>(hdr.width * scale);
+    uint32_t dh = static_cast<uint32_t>(hdr.height * scale);
+    if (dw == 0) dw = 1;
+    if (dh == 0) dh = 1;
+    uint32_t ox = (w - dw) / 2, oy = (h - dh) / 2;
     FillPlaceholderFrame(dest, w, h, subtype);
+    if (subtype == MEDIASUBTYPE_RGB24) {
+        for (uint32_t y = 0; y < dh; ++y) {
+            uint32_t sy = y * hdr.height / dh;
+            BYTE* row = dest + static_cast<size_t>(oy + y) * w * 3;
+            for (uint32_t x = 0; x < dw; ++x) {
+                uint32_t sx = x * hdr.width / dw;
+                int r = 0, g = 0, b = 0;
+                srcPixel(sx, sy, r, g, b);
+                BYTE* px = row + static_cast<size_t>(ox + x) * 3;
+                px[0] = static_cast<BYTE>(b);
+                px[1] = static_cast<BYTE>(g);
+                px[2] = static_cast<BYTE>(r);
+            }
+        }
+    } else if (subtype == MEDIASUBTYPE_NV12) {
+        BYTE* yPlane = dest;
+        BYTE* uvPlane = dest + static_cast<size_t>(w) * h;
+        for (uint32_t y = 0; y < dh; ++y) {
+            uint32_t sy = y * hdr.height / dh;
+            for (uint32_t x = 0; x < dw; ++x) {
+                uint32_t sx = x * hdr.width / dw;
+                int r = 0, g = 0, b = 0;
+                srcPixel(sx, sy, r, g, b);
+                int yy = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+                yPlane[static_cast<size_t>(oy + y) * w + ox + x] =
+                    static_cast<BYTE>(yy < 16 ? 16 : (yy > 235 ? 235 : yy));
+            }
+        }
+        for (uint32_t y = 0; y < dh / 2; ++y) {
+            uint32_t sy = (y * 2) * hdr.height / dh;
+            for (uint32_t x = 0; x < dw / 2; ++x) {
+                uint32_t sx = (x * 2) * hdr.width / dw;
+                int r = 0, g = 0, b = 0;
+                srcPixel(sx, sy, r, g, b);
+                int u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                int v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                BYTE* q = uvPlane + static_cast<size_t>(oy / 2 + y) * w + ox + x * 2;
+                q[0] = static_cast<BYTE>(u < 16 ? 16 : (u > 240 ? 240 : u));
+                q[1] = static_cast<BYTE>(v < 16 ? 16 : (v > 240 ? 240 : v));
+            }
+        }
+    }
 }
 
 void SnapCamOutputPin::FillFrame(BYTE* dest, DWORD destCapacity, DWORD& actualSize,
@@ -828,15 +893,35 @@ void SnapCamOutputPin::FillFrame(BYTE* dest, DWORD destCapacity, DWORD& actualSi
             hdr.slotCount == snapcam::kRingSlotCount &&
             hdr.slotSize == snapcam::kSlotPayloadSize &&
             hdr.activeSlot < hdr.slotCount &&
-            hdr.width == targetW && hdr.height == targetH &&
-            hdr.stride > 0 && hdr.stride <= hdr.width * 4 &&
+            hdr.width > 0 && hdr.width <= snapcam::kMaxWidth &&
+            hdr.height > 0 && hdr.height <= snapcam::kMaxHeight &&
+            hdr.pixelFormat >= 1 && hdr.pixelFormat <= 3 &&
+            hdr.stride >= (hdr.pixelFormat == 2 ? hdr.width * 4
+                           : hdr.pixelFormat == 1 ? hdr.width * 3 : hdr.width) &&
+            hdr.stride <= hdr.width * 4 &&
             (hdr.flags & snapcam::kFlagConnected) != 0 &&
             (hdr.flags & snapcam::kFlagPaused) == 0 &&
             hdr.dataSize > 0 &&
-            hdr.dataSize <= hdr.slotSize) {
+            hdr.dataSize <= hdr.slotSize &&
+            // Stale guard: writer stamps .NET UtcNow ticks; after a
+            // crash/kill the last frame must not repeat forever.
+            hdr.timestamp100ns > 0 &&
+            [](int64_t ts) {
+                FILETIME ft{}; GetSystemTimeAsFileTime(&ft);
+                int64_t now = (static_cast<int64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+                int64_t age = (now + 504911232000000000LL) - ts;
+                return age > -10000000LL && age < 20000000LL;
+            }(hdr.timestamp100ns)) {
             const uint8_t* slotPtr = m_mmfView + sizeof(snapcam::SharedHeader) +
                                      static_cast<size_t>(hdr.activeSlot) * hdr.slotSize;
             CopyFromShared(dest, targetW, targetH, subtype, hdr, slotPtr);
+            // Torn-frame check: if the writer lapped the ring during the
+            // copy, header identity changed; placeholder beats a torn mix.
+            snapcam::SharedHeader hdr2{};
+            std::memcpy(&hdr2, m_mmfView, sizeof(hdr2));
+            if (hdr2.frameIndex != hdr.frameIndex || hdr2.activeSlot != hdr.activeSlot) {
+                FillPlaceholderFrame(dest, targetW, targetH, subtype);
+            }
             m_lastFrameIndex = hdr.frameIndex;
             actualSize = needed;
             return;
@@ -848,7 +933,11 @@ void SnapCamOutputPin::FillFrame(BYTE* dest, DWORD destCapacity, DWORD& actualSi
 }
 
 DWORD WINAPI SnapCamOutputPin::PushThreadProc(LPVOID param) {
+    // Downstream objects may be STA; calling them from a thread with no
+    // apartment bypasses marshaling. Join MTA for the loop's lifetime.
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     static_cast<SnapCamOutputPin*>(param)->PushLoop();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
     return 0;
 }
 

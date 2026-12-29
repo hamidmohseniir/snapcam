@@ -165,47 +165,41 @@ public sealed class DriverSetupService
         bool hasMf = File.Exists(mfBundled);
         string mfDir = Path.GetDirectoryName(mfInstalled)!;
         string stamp = Guid.NewGuid().ToString("N");
-        string batPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.bat");
         string logPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.log");
 
         try
         {
-            // One UAC prompt, but independent steps (no && chain): a locked
-            // MF DLL or one failing step must not silently skip the rest.
-            // Each step logs STEP|name|errorlevel so the UI can show exactly
-            // which step failed. Copy falls back to renaming the locked
-            // installed DLL aside, then copying fresh.
-            var bat = new StringBuilder();
-            bat.AppendLine("@echo off");
-            bat.AppendLine("chcp 65001 >nul");
-            bat.AppendLine($"regsvr32 /s \"{dllPath}\"");
-            bat.AppendLine($"echo STEP^|DirectShow^|%errorlevel%>>\"{logPath}\"");
+            // One UAC prompt, independent steps, each logging
+            // STEP|name|errorlevel. The script travels as an encoded
+            // command, NOT a .bat in %TEMP%: a temp script can be swapped
+            // by a non-elevated process between write and UAC approval
+            // (TOCTOU across the elevation boundary), and %VAR% in paths
+            // expands inside batch. Paths are single-quoted PS literals.
+            static string Q(string v) => "'" + v.Replace("'", "''") + "'";
+            var ps = new StringBuilder();
+            ps.AppendLine("$ErrorActionPreference='Continue'");
+            ps.AppendLine($"& regsvr32 /s {Q(dllPath)}");
+            ps.AppendLine($"\"STEP|DirectShow|$LASTEXITCODE\" | Out-File -Append -Encoding ascii {Q(logPath)}");
             if (hasMf)
             {
-                bat.AppendLine($"if not exist \"{mfDir}\" mkdir \"{mfDir}\"");
-                bat.AppendLine($"echo STEP^|MfMkdir^|%errorlevel%>>\"{logPath}\"");
-                bat.AppendLine($"copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
-                bat.AppendLine("if errorlevel 1 (");
-                bat.AppendLine($"  ren \"{mfInstalled}\" \"SnapCamMfVirtualCam.dll.old-{stamp}\" >nul 2>&1");
-                bat.AppendLine($"  copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
-                bat.AppendLine(")");
-                bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
-                bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
-                bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
-                // NOTE: no DeviceClasses keys are pre-written here. The old
-                // code guessed an instance path (ROOT#MEDIA#SnapCamCamera)
-                // that never matches the real SWD instance id, leaving
-                // phantom registry entries Frame Server never reads.
-                // CustomCaptureSourceClsid is written at runtime by
-                // MfVirtualCameraHost after SwDeviceInterfaceRegister
-                // returns the real device-interface id.
+                ps.AppendLine($"New-Item -ItemType Directory -Force -Path {Q(mfDir)} | Out-Null");
+                ps.AppendLine($"Copy-Item -Force {Q(mfBundled)} {Q(mfInstalled)} -ErrorAction SilentlyContinue");
+                ps.AppendLine("if (-not $?) {");
+                ps.AppendLine($"  Rename-Item -Force {Q(mfInstalled)} {Q("SnapCamMfVirtualCam.dll.old-" + stamp)} -ErrorAction SilentlyContinue");
+                ps.AppendLine($"  Copy-Item -Force {Q(mfBundled)} {Q(mfInstalled)} -ErrorAction SilentlyContinue");
+                ps.AppendLine("}");
+                ps.AppendLine($"\"STEP|MfCopy|$(if ($?) {{0}} else {{1}})\" | Out-File -Append -Encoding ascii {Q(logPath)}");
+                ps.AppendLine($"& regsvr32 /s {Q(mfInstalled)}");
+                ps.AppendLine($"\"STEP|MfRegister|$LASTEXITCODE\" | Out-File -Append -Encoding ascii {Q(logPath)}");
+                // NOTE: no DeviceClasses keys are pre-written. CustomCaptureSourceClsid
+                // guessing left phantom entries Frame Server never reads; the
+                // documented MFCreateVirtualCamera path needs none.
             }
-            await File.WriteAllTextAsync(batPath, bat.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
-
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(ps.ToString()));
             using var proc = Process.Start(new ProcessStartInfo
             {
-                FileName = "cmd.exe",
-                Arguments = $"/c \"{batPath}\"",
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}",
                 Verb = "runas",
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
@@ -249,7 +243,6 @@ public sealed class DriverSetupService
         }
         finally
         {
-            try { File.Delete(batPath); } catch { }
             try { File.Delete(logPath); } catch { }
         }
     }

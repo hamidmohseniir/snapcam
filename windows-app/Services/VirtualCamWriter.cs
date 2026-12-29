@@ -91,6 +91,7 @@ public sealed class VirtualCamWriter : IDisposable
             Flags = 0,
             FrameIndex = 0,
         };
+        System.Threading.Thread.MemoryBarrier(); // payload visible before header
         _accessor.Write(0, ref header);
     }
 
@@ -228,12 +229,15 @@ public sealed class VirtualCamWriter : IDisposable
         // shared header claiming "connected" forever after app exit and
         // consumers kept showing the last frame instead of placeholder.
         try { SetStateFlags(false, false); } catch { /* ignore on shutdown */ }
-        _disposed = true;
-        _frameEvent?.Dispose();
-        _globalFrameEvent?.Dispose();
-        _globalAccessor?.Dispose();
-        _globalMmf?.Dispose();
-        _accessor?.Dispose();
-        _mmf?.Dispose();
+        lock (_lock)
+        {
+            _disposed = true;
+            _frameEvent?.Dispose();
+            _globalFrameEvent?.Dispose();
+            _globalAccessor?.Dispose();
+            _globalMmf?.Dispose();
+            _accessor?.Dispose();
+            _mmf?.Dispose();
+        }
     }
 }
