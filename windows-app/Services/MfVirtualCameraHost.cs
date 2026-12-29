@@ -94,20 +94,40 @@ public sealed class MfVirtualCameraHost : IDisposable
 
             if (!HasWin11VirtualCameraApi())
             {
-                StartWindows10SwDevice();
+                CrashLog.Write("MfVirtualCamera",
+                    "MFCreateVirtualCamera export missing; using SwDevice path");
+                StartSwDevice();
                 return;
             }
+
+            // The export existing is NOT proof the path works: on Hamid's
+            // Windows 11 Pro 26H2 build 26300 the object is created but
+            // IMFVirtualCamera::Start fails 0xC00D3E85 (MF_E_SHUTDOWN)
+            // because the MSVCam driver infrastructure is absent. Any
+            // Create/Start failure therefore tears the IMFVirtualCamera
+            // object down completely and falls back to the SwDevice path
+            // in this same Start call, so a device interface is created
+            // either way and Windows Camera can enumerate the camera.
             PathLabel = "Windows 11 (MFCreateVirtualCamera)";
-            hr = MFCreateVirtualCamera(
-                TypeSoftwareCameraSource, LifetimeSession, AccessCurrentUser,
-                "SnapCam Camera", DriverSetupService.MfVirtualCamClsid,
-                IntPtr.Zero, 0, out _virtualCamera);
+            try
+            {
+                hr = MFCreateVirtualCamera(
+                    TypeSoftwareCameraSource, LifetimeSession, AccessCurrentUser,
+                    "SnapCam Camera", DriverSetupService.MfVirtualCamClsid,
+                    IntPtr.Zero, 0, out _virtualCamera);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                CrashLog.Write("MfVirtualCamera",
+                    "MFCreateVirtualCamera unavailable; falling back to SwDevice", ex);
+                FallbackToSwDevice($"MFCreateVirtualCamera unavailable ({ex.GetType().Name})");
+                return;
+            }
             if (hr < 0 || _virtualCamera == IntPtr.Zero)
             {
-                LastError = $"MFCreateVirtualCamera 0x{hr:X8}";
-                CrashLog.Write("MfVirtualCamera", $"MFCreateVirtualCamera failed HRESULT=0x{hr:X8}");
-                LogMessage?.Invoke(this, $"ساخت دوربین مجازی Windows Camera ناموفق بود: 0x{hr:X8}");
-                Cleanup();
+                CrashLog.Write("MfVirtualCamera",
+                    $"MFCreateVirtualCamera failed HRESULT=0x{hr:X8}; falling back to SwDevice");
+                FallbackToSwDevice($"MFCreateVirtualCamera 0x{hr:X8}");
                 return;
             }
 
@@ -115,12 +135,9 @@ public sealed class MfVirtualCameraHost : IDisposable
             hr = start(_virtualCamera, IntPtr.Zero);
             if (hr < 0)
             {
-                LastError = $"IMFVirtualCamera::Start 0x{hr:X8}";
-                CrashLog.Write("MfVirtualCamera", $"IMFVirtualCamera::Start failed HRESULT=0x{hr:X8}");
-                LogMessage?.Invoke(this, hr == unchecked((int)0xC00D3E85)
-                    ? $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8} (MF_E_SHUTDOWN)؛ ثبت DLL سالم است و تعمیر لازم نیست. معمولاً نمونه دیگری از SnapCam در حال اجراست یا session قبلی دوربین هنوز آزاد نشده؛ نمونه‌های دیگر را ببندید و SnapCam را یک‌بار کامل ببندید و باز کنید."
-                    : $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8}.");
-                Cleanup();
+                CrashLog.Write("MfVirtualCamera",
+                    $"IMFVirtualCamera::Start failed HRESULT=0x{hr:X8}; falling back to SwDevice");
+                FallbackToSwDevice($"IMFVirtualCamera::Start 0x{hr:X8}");
                 return;
             }
 
@@ -128,15 +145,14 @@ public sealed class MfVirtualCameraHost : IDisposable
             IsStarted = true;
             IsDeviceInterfacePresent = true;
             LastError = null;
+            CrashLog.Write("MfVirtualCamera", "Active via MFCreateVirtualCamera (Windows 11 path)");
             LogMessage?.Invoke(this,
                 "دوربین مجازی SnapCam Camera برای Windows Camera و برنامه‌های Media Foundation فعال شد.");
         }
         catch (DllNotFoundException ex)
         {
-            CrashLog.Write("MfVirtualCamera", "mfsensorgroup.dll not found", ex);
-            LastError = "mfsensorgroup.dll یافت نشد";
-            LogMessage?.Invoke(this, "کتابخانه دوربین مجازی ویندوز یافت نشد؛ مسیر DirectShow فعال است.");
-            Cleanup();
+            CrashLog.Write("MfVirtualCamera", "mfsensorgroup.dll not found; falling back to SwDevice", ex);
+            FallbackToSwDevice("mfsensorgroup.dll یافت نشد");
         }
         catch (Exception ex)
         {
@@ -154,6 +170,39 @@ public sealed class MfVirtualCameraHost : IDisposable
         return Marshal.GetDelegateForFunctionPointer<T>(method);
     }
 
+    /// <summary>Win11 path failed: tear the IMFVirtualCamera object down
+    /// completely (Stop only if Start had succeeded, then Shutdown +
+    /// Release) and immediately create the camera via SwDevice in the
+    /// same Start call. The MF platform reference is kept: SwDevice
+    /// fallback must not run after MFShutdown.</summary>
+    private void FallbackToSwDevice(string win11Failure)
+    {
+        CleanupCameraOnly();
+        LogMessage?.Invoke(this,
+            $"مسیر دوربین مجازی Windows 11 ناموفق بود ({win11Failure})؛ فعال‌سازی از مسیر دستگاه نرم‌افزاری ادامه دارد.");
+        StartSwDevice();
+        if (!IsStarted && LastError is not null)
+            LastError = $"{win11Failure}؛ SwDevice: {LastError}";
+    }
+
+    private void CleanupCameraOnly()
+    {
+        IntPtr camera = _virtualCamera;
+        bool wasStarted = _cameraStarted;
+        _virtualCamera = IntPtr.Zero;
+        _cameraStarted = false;
+        IsStarted = false;
+        IsDeviceInterfacePresent = false;
+        if (camera == IntPtr.Zero) return;
+        if (wasStarted)
+            try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotStop)(camera); }
+            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Stop failed", ex); }
+        try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotShutdown)(camera); }
+        catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Shutdown failed", ex); }
+        try { Marshal.Release(camera); }
+        catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Release failed", ex); }
+    }
+
     private void Cleanup()
     {
         // Idempotent and null-safe: take ownership of the pointer first so a
@@ -164,22 +213,7 @@ public sealed class MfVirtualCameraHost : IDisposable
             try { SwDeviceClose(_swDevice); } catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "SwDeviceClose failed", ex); }
             _swDevice = IntPtr.Zero;
         }
-        IsDeviceInterfacePresent = false;
-        IntPtr camera = _virtualCamera;
-        bool wasStarted = _cameraStarted;
-        _virtualCamera = IntPtr.Zero;
-        _cameraStarted = false;
-        IsStarted = false;
-        if (camera != IntPtr.Zero)
-        {
-            if (wasStarted)
-            try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotStop)(camera); }
-            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Stop failed", ex); }
-            try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotShutdown)(camera); }
-            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Shutdown failed", ex); }
-            try { Marshal.Release(camera); }
-            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Release failed", ex); }
-        }
+        CleanupCameraOnly();
         if (_mfStarted)
         {
             _mfStarted = false;
@@ -198,7 +232,8 @@ public sealed class MfVirtualCameraHost : IDisposable
     }
 
 
-    // ---- Windows 10 path (no MFCreateVirtualCamera) ----
+    // ---- SwDevice path (Windows 10, and fallback when the Win11
+    // MFCreateVirtualCamera path fails Create/Start, e.g. MSVCam absent) ----
     // Pattern follows smourier/VCamSample: SwDeviceCreate a software
     // device exposing the video-capture device interface so Camera
     // Frame Server enumerates it and loads our IMFActivate CLSID
@@ -228,9 +263,9 @@ public sealed class MfVirtualCameraHost : IDisposable
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
     private static extern void SwDeviceClose(IntPtr device);
 
-    private void StartWindows10SwDevice()
+    private void StartSwDevice()
     {
-        PathLabel = "Windows 10 (SwDevice / Frame Server)";
+        PathLabel = "مسیر دستگاه نرم‌افزاری (SwDevice / Frame Server)";
         var buffers = new List<IntPtr>();
         IntPtr Alloc(int bytes) { IntPtr p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
         IntPtr AllocString(string v) { IntPtr p = Marshal.StringToHGlobalUni(v); buffers.Add(p); return p; }
@@ -289,13 +324,14 @@ public sealed class MfVirtualCameraHost : IDisposable
             }
 
             _swCreated.Reset();
+            _swCreateResult = unchecked((int)0x80004005); // E_FAIL until callback reports
             _swCallback = (device, result, _) => { _swCreateResult = result; _swCreated.Set(); };
             int hr = SwDeviceCreate(info, friendly, 1, ifaces, 2, _swCallback, IntPtr.Zero, out _swDevice);
             if (hr < 0 || _swDevice == IntPtr.Zero)
             {
                 LastError = $"SwDeviceCreate 0x{hr:X8}";
                 CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate failed HRESULT=0x{hr:X8}");
-                LogMessage?.Invoke(this, $"ساخت دستگاه دوربین مجازی Windows 10 ناموفق بود: SwDeviceCreate 0x{hr:X8}");
+                LogMessage?.Invoke(this, $"ساخت دستگاه دوربین مجازی ناموفق بود: SwDeviceCreate 0x{hr:X8}");
                 Cleanup();
                 return;
             }
@@ -303,7 +339,7 @@ public sealed class MfVirtualCameraHost : IDisposable
             {
                 LastError = $"SwDeviceCreate callback 0x{_swCreateResult:X8}";
                 CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate callback failed HRESULT=0x{_swCreateResult:X8}");
-                LogMessage?.Invoke(this, $"فعال‌سازی دستگاه دوربین مجازی Windows 10 ناموفق بود: 0x{_swCreateResult:X8}");
+                LogMessage?.Invoke(this, $"فعال‌سازی دستگاه دوربین مجازی ناموفق بود: 0x{_swCreateResult:X8}");
                 Cleanup();
                 return;
             }
@@ -311,14 +347,15 @@ public sealed class MfVirtualCameraHost : IDisposable
             IsStarted = true;
             IsDeviceInterfacePresent = true;
             LastError = null;
+            CrashLog.Write("MfVirtualCamera", "Active via SwDevice path (device interface created)");
             LogMessage?.Invoke(this,
-                "دوربین مجازی SnapCam Camera از مسیر Windows 10 (SwDevice) برای Windows Camera فعال شد.");
+                "دوربین مجازی SnapCam Camera فعال شد — مسیر دستگاه نرم‌افزاری (SwDevice) برای Windows Camera.");
         }
         catch (Exception ex)
         {
             CrashLog.Write("MfVirtualCamera", "SwDeviceCreate exception", ex);
             LastError = $"SwDeviceCreate: {ex.Message}";
-            LogMessage?.Invoke(this, $"خطای دوربین مجازی Windows 10: {ex.Message}");
+            LogMessage?.Invoke(this, $"خطای دوربین مجازی: {ex.Message}");
             Cleanup();
         }
         finally
