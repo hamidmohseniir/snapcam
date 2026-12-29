@@ -38,6 +38,17 @@ public partial class App : System.Windows.Application
         _mainWindow.Show();
 
         SetupSystemTray();
+
+        // Media Foundation virtual camera starts only after the window is
+        // visible, so an MF failure can never block the app from opening.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try { State.StartMfVirtualCamera(); }
+            catch (Exception ex)
+            {
+                CrashLog.Write("MfVirtualCamera", "Deferred start failed", ex);
+            }
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void SetupSystemTray()

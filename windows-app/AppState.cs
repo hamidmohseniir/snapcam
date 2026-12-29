@@ -219,11 +219,23 @@ public sealed class AppState : IDisposable
             AddLog($"خطا در راه‌اندازی شنود LAN: {ex.Message}");
         }
 
-        // Windows Camera / Media Foundation virtual camera (Windows 11).
-        try { MfVirtualCamera.Start(DriverSetup); }
-        catch (Exception ex) { AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}"); }
-
         UsbAdb.StartMonitoring();
+    }
+
+    /// <summary>
+    /// Starts the Windows Camera / Media Foundation virtual camera.
+    /// Called only after the main window is shown, and fully fault-isolated:
+    /// any MF failure is logged and the app keeps running DirectShow-only.
+    /// </summary>
+    public void StartMfVirtualCamera()
+    {
+        try { MfVirtualCamera.Start(DriverSetup); }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MfVirtualCamera", "Start failed; DirectShow-only fallback", ex);
+            AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
+        }
+        RaiseStatusChanged();
     }
 
     public void AddLog(string message)

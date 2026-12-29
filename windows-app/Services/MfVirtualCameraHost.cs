@@ -23,14 +23,17 @@ public sealed class MfVirtualCameraHost : IDisposable
     private const int LifetimeSession = 0;
     private const int AccessCurrentUser = 0;
 
-    // IMFVirtualCamera vtable slots: IUnknown (0-2), IMFAttributes (3-31),
-    // AddDeviceSourceInfo (32), AddProperty (33), AddRegistryEntry (34),
-    // Start (35), Stop (36), Remove (37), GetMediaSource (38),
-    // SendCameraProperty (39), CreateSyncEvent (40), CreateSyncSemaphore (41),
-    // Shutdown (42).
-    private const int SlotStart = 35;
-    private const int SlotStop = 36;
-    private const int SlotShutdown = 42;
+    // IMFVirtualCamera vtable slots: IUnknown (0-2), IMFAttributes (3-32;
+    // IMFAttributes has 30 methods), AddDeviceSourceInfo (33),
+    // AddProperty (34), AddRegistryEntry (35), Start (36), Stop (37),
+    // Remove (38), GetMediaSource (39), SendCameraProperty (40),
+    // CreateSyncEvent (41), CreateSyncSemaphore (42), Shutdown (43).
+    // NOTE: v1.0.2 used 35/36/42 (off by one), which called
+    // AddRegistryEntry/Start/CreateSyncSemaphore with wrong signatures
+    // and crashed the process with AccessViolationException on startup.
+    private const int SlotStart = 36;
+    private const int SlotStop = 37;
+    private const int SlotShutdown = 43;
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int VirtualCameraStartDelegate(IntPtr self, IntPtr callback);
@@ -112,14 +115,16 @@ public sealed class MfVirtualCameraHost : IDisposable
             LogMessage?.Invoke(this,
                 "دوربین مجازی SnapCam Camera برای Windows Camera و برنامه‌های Media Foundation فعال شد.");
         }
-        catch (DllNotFoundException)
+        catch (DllNotFoundException ex)
         {
+            CrashLog.Write("MfVirtualCamera", "mfsensorgroup.dll not found", ex);
             LastError = "mfsensorgroup.dll یافت نشد";
             LogMessage?.Invoke(this, "کتابخانه دوربین مجازی ویندوز یافت نشد؛ مسیر DirectShow فعال است.");
             Cleanup();
         }
         catch (Exception ex)
         {
+            CrashLog.Write("MfVirtualCamera", "Start failed; DirectShow-only fallback", ex);
             LastError = ex.Message;
             LogMessage?.Invoke(this, $"خطای دوربین مجازی Windows Camera: {ex.Message}");
             Cleanup();
@@ -135,21 +140,27 @@ public sealed class MfVirtualCameraHost : IDisposable
 
     private void Cleanup()
     {
-        if (_virtualCamera != IntPtr.Zero)
+        // Idempotent and null-safe: take ownership of the pointer first so a
+        // second call (Dispose after a failed Start) is a no-op and the COM
+        // object can never be released twice.
+        IntPtr camera = _virtualCamera;
+        _virtualCamera = IntPtr.Zero;
+        IsStarted = false;
+        if (camera != IntPtr.Zero)
         {
-            try { GetVtableMethod<VirtualCameraNoArgDelegate>(_virtualCamera, SlotStop)(_virtualCamera); }
-            catch { /* best effort */ }
-            try { GetVtableMethod<VirtualCameraNoArgDelegate>(_virtualCamera, SlotShutdown)(_virtualCamera); }
-            catch { /* best effort */ }
-            Marshal.Release(_virtualCamera);
-            _virtualCamera = IntPtr.Zero;
+            try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotStop)(camera); }
+            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Stop failed", ex); }
+            try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotShutdown)(camera); }
+            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Shutdown failed", ex); }
+            try { Marshal.Release(camera); }
+            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Release failed", ex); }
         }
         if (_mfStarted)
         {
-            try { MFShutdown(); } catch { /* best effort */ }
             _mfStarted = false;
+            try { MFShutdown(); }
+            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "MFShutdown failed", ex); }
         }
-        IsStarted = false;
     }
 
     public void Dispose()
