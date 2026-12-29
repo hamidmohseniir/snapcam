@@ -32,10 +32,9 @@ jobs:
 
       - name: Decode signing keystore
         env:
-          SNAPCAM_KEYSTORE_BASE64: ${{ secrets.SNAPCAM_KEYSTORE_BASE64 }}
+          SNAPCAM_KEYSTORE_PASSWORD: ${{ secrets.SNAPCAM_KEYSTORE_PASSWORD }}
         run: |
-          echo "$SNAPCAM_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/snapcam-release.p12"
-          test -s "$RUNNER_TEMP/snapcam-release.p12"
+          base64 -d signing/snapcam-release.p12.enc.b64 > "$RUNNER_TEMP/ks.enc" && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$RUNNER_TEMP/ks.enc" -out "$RUNNER_TEMP/snapcam-release.p12" -pass pass:$SNAPCAM_KEYSTORE_PASSWORD && test -s "$RUNNER_TEMP/snapcam-release.p12"
 
       - name: Build signed release APK
         env:
