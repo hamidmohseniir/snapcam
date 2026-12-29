@@ -60,6 +60,31 @@ public sealed class FrameTransformPipeline
         }
     }
 
+    /// <summary>Encoded input telemetry: bytes count toward bitrate,
+    /// decoded frames toward FPS; a packet with no output yet is not a drop.</summary>
+    public void RecordEncodedInput(int byteCount, int decodedFrames, int width, int height)
+    {
+        lock (_lock)
+        {
+            if (width > 0) _lastWidth = width;
+            if (height > 0) _lastHeight = height;
+            _bytesInWindow += byteCount;
+            _framesInWindow += decodedFrames;
+            double elapsed = (DateTime.UtcNow - _windowStart).TotalSeconds;
+            if (elapsed >= 1.0)
+            {
+                _lastFps = _framesInWindow / elapsed;
+                _lastBitrateMbps = (_bytesInWindow * 8.0) / (elapsed * 1_000_000.0);
+                long total = _framesInWindow + _droppedInWindow;
+                _lastPacketLoss = total > 0 ? (_droppedInWindow * 100.0 / total) : 0.0;
+                _framesInWindow = 0;
+                _bytesInWindow = 0;
+                _droppedInWindow = 0;
+                _windowStart = DateTime.UtcNow;
+            }
+        }
+    }
+
     public TelemetrySnapshot GetSnapshot()
     {
         lock (_lock)

@@ -20,6 +20,7 @@ public sealed class AppState : IDisposable
     public FrameTransformPipeline TransformPipeline { get; } = new();
     public DriverSetupService DriverSetup { get; } = new();
     public GitHubUpdaterService Updater { get; }
+    public H264DecoderService H264Decoder { get; } = new();
 
     public ObservableCollection<string> Logs { get; } = new();
     public bool IsPhoneConnected { get; private set; }
@@ -40,6 +41,7 @@ public sealed class AppState : IDisposable
         LanReceiver.LogMessage += (_, msg) => AddLog(msg);
         UsbAdb.LogMessage += (_, msg) => AddLog(msg);
         Signaling.LogMessage += (_, msg) => AddLog(msg);
+        H264Decoder.LogMessage += (_, msg) => AddLog(msg);
 
         LanReceiver.ControlReceived += (_, envelope) =>
         {
@@ -56,21 +58,55 @@ public sealed class AppState : IDisposable
                 _ = LanReceiver.SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Pong });
             }
         };
-        LanReceiver.FramePacketReceived += (_, packet) => HandleRawFrame(packet);
+        LanReceiver.FramePacketReceived += (_, packet) => HandleFramePacket(packet);
         LanReceiver.ConnectionStateChanged += (_, connected) =>
         {
             IsPhoneConnected = connected;
             ConnectedDeviceName = connected ? "دستگاه اندروید متصل" : "در انتظار گوشی";
             VirtualCam.SetStateFlags(connected, IsPaused);
+            if (!connected) H264Decoder.Reset();
             AddLog(connected ? "اتصال Wi-Fi با گوشی برقرار شد." : "اتصال Wi-Fi با گوشی قطع شد.");
             StatusChanged?.Invoke(this, EventArgs.Empty);
         };
     }
 
-    // Raw-frame path only: payload must be exactly BGRA32, RGB24 or NV12 at the
-    // configured resolution. Encoded H.264/MJPEG decoding is NOT implemented yet;
-    // unknown payload sizes are dropped and logged once per size change.
+    // Frame dispatch: Annex-B start code => H.264 (decoded via Media
+    // Foundation); otherwise the raw BGRA32/RGB24 test path at the
+    // configured resolution. Unknown payloads are dropped and logged once.
     private int _lastRejectedFrameSize = -1;
+
+    private void HandleFramePacket(ReadOnlyMemory<byte> packet)
+    {
+        if (IsPaused) return;
+        if (H264DecoderService.LooksLikeAnnexB(packet.Span))
+        {
+            var frames = H264Decoder.Decode(packet);
+            TransformPipeline.RecordEncodedInput(
+                packet.Length, frames.Count, H264Decoder.Width, H264Decoder.Height);
+            foreach (var frame in frames)
+                PublishBgraFrame(frame.Bgra, frame.Width, frame.Height);
+            return;
+        }
+        HandleRawFrame(packet);
+    }
+
+    private void PublishBgraFrame(byte[] bgra, int w, int h)
+    {
+        byte[] transformed = FrameTransformPipeline.TransformBgra32(
+            bgra, w, h, Settings.RotationDegrees, Settings.MirrorHorizontal,
+            out int outW, out int outH);
+        if (outW <= VirtualCamWriter.MaxWidth && outH <= VirtualCamWriter.MaxHeight)
+        {
+            try
+            {
+                VirtualCam.WriteFrame(transformed, (uint)outW, (uint)outH, (uint)(outW * 4),
+                    VirtualCamWriter.PixelFormat.Bgra32, IsPhoneConnected, IsPaused, Settings.MirrorHorizontal);
+            }
+            catch (Exception ex) { AddLog($"خطای نوشتن فریم دوربین مجازی: {ex.Message}"); }
+        }
+        PreviewFrameReady?.Invoke(this, (transformed, outW, outH));
+    }
+
     private void HandleRawFrame(ReadOnlyMemory<byte> packet)
     {
         if (IsPaused) return;
@@ -95,22 +131,13 @@ public sealed class AppState : IDisposable
             if (_lastRejectedFrameSize != packet.Length)
             {
                 _lastRejectedFrameSize = packet.Length;
-                AddLog($"فریم با اندازه ناشناخته ({packet.Length} بایت) رد شد؛ فقط فریم خام BGRA32/RGB24 در رزولوشن تنظیم‌شده پشتیبانی می‌شود.");
+                AddLog($"فریم با اندازه ناشناخته ({packet.Length} بایت) رد شد؛ فقط H.264 با شروع Annex-B یا فریم خام BGRA32/RGB24 در رزولوشن تنظیم‌شده پشتیبانی می‌شود.");
             }
             TransformPipeline.RecordFrameStats(packet.Length, null, w, h, dropped: true);
             return;
         }
-        byte[] transformed = FrameTransformPipeline.TransformBgra32(
-            bgra, w, h, Settings.RotationDegrees, Settings.MirrorHorizontal,
-            out int outW, out int outH);
-        try
-        {
-            VirtualCam.WriteFrame(transformed, (uint)outW, (uint)outH, (uint)(outW * 4),
-                VirtualCamWriter.PixelFormat.Bgra32, IsPhoneConnected, IsPaused, Settings.MirrorHorizontal);
-        }
-        catch (Exception ex) { AddLog($"خطای نوشتن فریم دوربین مجازی: {ex.Message}"); }
-        TransformPipeline.RecordFrameStats(packet.Length, null, outW, outH);
-        PreviewFrameReady?.Invoke(this, (transformed, outW, outH));
+        TransformPipeline.RecordFrameStats(packet.Length, null, w, h);
+        PublishBgraFrame(bgra, w, h);
     }
 
     public void StartServices()
@@ -165,6 +192,7 @@ public sealed class AppState : IDisposable
         UsbAdb.Dispose();
         Signaling.Dispose();
         Updater.Dispose();
+        H264Decoder.Dispose();
         VirtualCam.Dispose();
     }
 }
