@@ -24,7 +24,10 @@ data class QrPairingPayload(
 @Serializable
 data class ControlEnvelope(
     val type: String,
-    val requestId: String,
+    // Windows control replies (auth/pong/...) may carry a null requestId;
+    // it must stay nullable or strict decoding rejects the auth response
+    // and the connection never completes.
+    val requestId: String? = null,
     val token: String? = null,
     val timestampMs: Long,
     val payload: JsonObject? = null
