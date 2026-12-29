@@ -90,7 +90,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
             MetricFpsText.Text = $"{_state.Settings.Fps} FPS";
             MetricLatencyText.Text = $"{snap.LatencyMs:0} ms";
             ConnectedNameText.Text = _state.ConnectedDeviceName;
-            LiveBitrateText.Text = $"{snap.BitrateMbps:0.0} Mbps";
+            LiveBitrateText.Text = snap.BitrateMbps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " Mbps";
             LiveLatencyText.Text = $"{snap.LatencyMs:0} ms";
             ReconnectBanner.Visibility = Visibility.Collapsed;
             ErrorBanner.Visibility = Visibility.Collapsed;

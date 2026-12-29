@@ -91,9 +91,17 @@ public sealed class FrameTransformPipeline
         {
             // Decay stale values when no frames arrived for over 2 seconds,
             // so diagnostics never keep showing an old FPS/bitrate.
-            if ((DateTime.UtcNow - _windowStart).TotalSeconds > 2.0 && _framesInWindow == 0)
+            double windowElapsed = (DateTime.UtcNow - _windowStart).TotalSeconds;
+            if (windowElapsed > 2.0 && _framesInWindow == 0 && _bytesInWindow == 0)
             {
                 _lastFps = 0; _lastBitrateMbps = 0;
+            }
+            else if (windowElapsed >= 0.25 && _bytesInWindow > 0)
+            {
+                // Live partial-window rate so bitrate never shows 0 while
+                // encoded bytes are flowing (QA: 0/0 Mbps at 30 fps).
+                _lastBitrateMbps = (_bytesInWindow * 8.0) / (windowElapsed * 1_000_000.0);
+                if (_framesInWindow > 0) _lastFps = _framesInWindow / windowElapsed;
             }
             var history = new double[_latencyCount];
             int start = (_latencyIndex - _latencyCount + _latencyRing.Length) % _latencyRing.Length;

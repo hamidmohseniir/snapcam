@@ -15,6 +15,12 @@ public sealed class MfVirtualCameraHost : IDisposable
     public string? LastError { get; private set; }
 
     private IntPtr _virtualCamera;
+    private IntPtr _swDevice;
+    private SwDeviceCreateCallback? _swCallback;
+    private readonly ManualResetEventSlim _swCreated = new(false);
+    private int _swCreateResult;
+    public string PathLabel { get; private set; } = "Media Foundation";
+    public bool IsDeviceInterfacePresent { get; private set; }
     private bool _mfStarted;
     private bool _cameraStarted;
     private bool _disposed;
@@ -50,18 +56,23 @@ public sealed class MfVirtualCameraHost : IDisposable
         out IntPtr virtualCamera);
 
 
-    public static bool IsSupported =>
-        OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000;
+    // Build number alone is NOT a capability check: Windows 10 build
+    // 26300 is > 22000 yet has no MFCreateVirtualCamera (Win11 API in
+    // mfsensorgroup.dll; QA verified export missing). Probe the export.
+    public static bool HasWin11VirtualCameraApi()
+    {
+        try
+        {
+            return NativeLibrary.TryLoad("mfsensorgroup.dll", out IntPtr lib)
+                && NativeLibrary.TryGetExport(lib, "MFCreateVirtualCamera", out _);
+        }
+        catch { return false; }
+    }
+    public static bool IsSupported => OperatingSystem.IsWindows();
 
     public void Start(DriverSetupService driverSetup)
     {
         if (_disposed || IsStarted) return;
-        if (!IsSupported)
-        {
-            LastError = "Windows 11 لازم است";
-            LogMessage?.Invoke(this, "دوربین Media Foundation فقط روی Windows 11 فعال می‌شود؛ مسیر DirectShow فعال است.");
-            return;
-        }
         if (!driverSetup.IsMfVirtualCamRegistered())
         {
             LastError = "DLL دوربین Media Foundation ثبت نشده است";
@@ -75,11 +86,18 @@ public sealed class MfVirtualCameraHost : IDisposable
             if (hr < 0)
             {
                 LastError = $"MFStartup 0x{hr:X8}";
+                CrashLog.Write("MfVirtualCamera", $"MFStartup failed HRESULT=0x{hr:X8}");
                 LogMessage?.Invoke(this, $"راه‌اندازی Media Foundation ناموفق بود: 0x{hr:X8}");
                 return;
             }
             _mfStarted = true;
 
+            if (!HasWin11VirtualCameraApi())
+            {
+                StartWindows10SwDevice();
+                return;
+            }
+            PathLabel = "Windows 11 (MFCreateVirtualCamera)";
             hr = MFCreateVirtualCamera(
                 TypeSoftwareCameraSource, LifetimeSession, AccessCurrentUser,
                 "SnapCam Camera", DriverSetupService.MfVirtualCamClsid,
@@ -87,6 +105,7 @@ public sealed class MfVirtualCameraHost : IDisposable
             if (hr < 0 || _virtualCamera == IntPtr.Zero)
             {
                 LastError = $"MFCreateVirtualCamera 0x{hr:X8}";
+                CrashLog.Write("MfVirtualCamera", $"MFCreateVirtualCamera failed HRESULT=0x{hr:X8}");
                 LogMessage?.Invoke(this, $"ساخت دوربین مجازی Windows Camera ناموفق بود: 0x{hr:X8}");
                 Cleanup();
                 return;
@@ -97,6 +116,7 @@ public sealed class MfVirtualCameraHost : IDisposable
             if (hr < 0)
             {
                 LastError = $"IMFVirtualCamera::Start 0x{hr:X8}";
+                CrashLog.Write("MfVirtualCamera", $"IMFVirtualCamera::Start failed HRESULT=0x{hr:X8}");
                 LogMessage?.Invoke(this, hr == unchecked((int)0xC00D3E85)
                     ? $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8} (MF_E_SHUTDOWN)؛ ثبت DLL سالم است و تعمیر لازم نیست. معمولاً نمونه دیگری از SnapCam در حال اجراست یا session قبلی دوربین هنوز آزاد نشده؛ نمونه‌های دیگر را ببندید و SnapCam را یک‌بار کامل ببندید و باز کنید."
                     : $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8}.");
@@ -106,6 +126,7 @@ public sealed class MfVirtualCameraHost : IDisposable
 
             _cameraStarted = true;
             IsStarted = true;
+            IsDeviceInterfacePresent = true;
             LastError = null;
             LogMessage?.Invoke(this,
                 "دوربین مجازی SnapCam Camera برای Windows Camera و برنامه‌های Media Foundation فعال شد.");
@@ -138,6 +159,12 @@ public sealed class MfVirtualCameraHost : IDisposable
         // Idempotent and null-safe: take ownership of the pointer first so a
         // second call (Dispose after a failed Start) is a no-op and the COM
         // object can never be released twice.
+        if (_swDevice != IntPtr.Zero)
+        {
+            try { SwDeviceClose(_swDevice); } catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "SwDeviceClose failed", ex); }
+            _swDevice = IntPtr.Zero;
+        }
+        IsDeviceInterfacePresent = false;
         IntPtr camera = _virtualCamera;
         bool wasStarted = _cameraStarted;
         _virtualCamera = IntPtr.Zero;
@@ -168,6 +195,136 @@ public sealed class MfVirtualCameraHost : IDisposable
         if (_disposed) return;
         Cleanup();
         Start(driverSetup);
+    }
+
+
+    // ---- Windows 10 path (no MFCreateVirtualCamera) ----
+    // Pattern follows smourier/VCamSample: SwDeviceCreate a software
+    // device exposing the video-capture device interface so Camera
+    // Frame Server enumerates it and loads our IMFActivate CLSID
+    // (CustomCaptureSourceClsid) in its own process.
+    // GUIDs: KSCATEGORY_VIDEO_CAMERA {E5323777-F976-4F5B-9B55-B94699C46E44},
+    // KSCATEGORY_CAPTURE / MF capture interface class
+    // {65E8773D-8F56-4617-9374-6A4C9C9E1F0E}. DEVPKEY_Device_FriendlyName
+    // fmtid {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 14 (devpkey.h).
+    // UNCERTAINTY: exact DEVPROPKEY for CustomCaptureSourceClsid on the
+    // interface is not in public headers; we pass it as a string device
+    // property AND the repair flow writes it under DeviceClasses
+    // Device Parameters, which is where Frame Server reads it for
+    // software capture devices. Needs on-device verification.
+    private const uint SwCapabilitiesRemovable = 0x1;
+    private const uint SwCapabilitiesSilentInstall = 0x2;
+    private const uint DevPropTypeString = 0x12;
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void SwDeviceCreateCallback(IntPtr device, int createResult, IntPtr context);
+
+    [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int SwDeviceCreate(
+        IntPtr createInfo, IntPtr properties, uint propertyCount,
+        IntPtr interfaces, uint interfaceCount,
+        SwDeviceCreateCallback callback, IntPtr context, out IntPtr device);
+
+    [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+    private static extern void SwDeviceClose(IntPtr device);
+
+    private void StartWindows10SwDevice()
+    {
+        PathLabel = "Windows 10 (SwDevice / Frame Server)";
+        var buffers = new List<IntPtr>();
+        IntPtr Alloc(int bytes) { IntPtr p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        IntPtr AllocString(string v) { IntPtr p = Marshal.StringToHGlobalUni(v); buffers.Add(p); return p; }
+        try
+        {
+            // SW_DEVICE_CREATE_INFO: ULONG cbSize; PCWSTR pszInstanceId;
+            // PCWSTR pszzHardwareIds; PCWSTR pszzCompatibleIds; GUID* pContainerId;
+            // ULONG CapabilityFlags; PCWSTR pszDeviceDescription;
+            // PCWSTR pszDeviceLocation; SECURITY_DESCRIPTOR* pSecurityDescriptor;
+            int ptr = IntPtr.Size;
+            int infoSize = 4 + ptr * 7 + 4 + ptr; // padded below via offsets
+            IntPtr info = Alloc(128);
+            for (int i = 0; i < 128; i++) Marshal.WriteByte(info, i, 0);
+            Marshal.WriteInt32(info, 0, 8 + ptr * 8); // cbSize (x64: 72)
+            Marshal.WriteIntPtr(info, 8, AllocString("SnapCamCamera"));
+            Marshal.WriteIntPtr(info, 8 + ptr, AllocString("ROOT\\MEDIA\\SnapCamCamera\0\0"));
+            Marshal.WriteIntPtr(info, 8 + ptr * 2, AllocString("ROOT\\MEDIA\\SnapCamCamera\0\0"));
+            Marshal.WriteIntPtr(info, 8 + ptr * 3, IntPtr.Zero); // container id
+            Marshal.WriteInt32(info, 8 + ptr * 4, (int)(SwCapabilitiesRemovable | SwCapabilitiesSilentInstall));
+            Marshal.WriteIntPtr(info, 16 + ptr * 4, AllocString("SnapCam Camera"));
+            Marshal.WriteIntPtr(info, 16 + ptr * 5, AllocString("SnapCam Virtual Camera"));
+
+            // DEVPROPERTY: DEVPROPKEY{fmtid,pid} DEVPROPTYPE ULONG BufferSize PVOID Buffer
+            IntPtr MakeProperty(string fmtid, uint pid, string value)
+            {
+                int size = 16 + 4 + 4 + 4 + ptr + 8;
+                IntPtr prop = Alloc(size);
+                for (int i = 0; i < size; i++) Marshal.WriteByte(prop, i, 0);
+                byte[] g = Guid.Parse(fmtid).ToByteArray();
+                Marshal.Copy(g, 0, prop, 16);
+                Marshal.WriteInt32(prop, 16, (int)pid);
+                Marshal.WriteInt32(prop, 20, (int)DevPropTypeString);
+                Marshal.WriteInt32(prop, 24, (value.Length + 1) * 2);
+                Marshal.WriteIntPtr(prop, 32, AllocString(value));
+                return prop;
+            }
+            IntPtr friendly = MakeProperty("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14, "SnapCam Camera");
+
+            // SW_DEVICE_INTERFACE_INFO: PCWSTR pszDeviceInterface;
+            // DEVPROPERTY* pProperties; ULONG PropertyCount;
+            IntPtr MakeInterface(string guid, IntPtr props, uint count)
+            {
+                IntPtr iface = Alloc(ptr * 3);
+                Marshal.WriteIntPtr(iface, 0, AllocString(guid));
+                Marshal.WriteIntPtr(iface, ptr, props);
+                Marshal.WriteInt32(iface, ptr * 2, (int)count);
+                return iface;
+            }
+            IntPtr ifaces = Alloc(ptr * 3 * 2);
+            IntPtr i1 = MakeInterface("{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", friendly, 1);
+            IntPtr i2 = MakeInterface("{E5323777-F976-4F5B-9B55-B94699C46E44}", friendly, 1);
+            for (int i = 0; i < ptr * 3; i++)
+            {
+                Marshal.WriteByte(ifaces, i, Marshal.ReadByte(i1, i));
+                Marshal.WriteByte(ifaces, ptr * 3 + i, Marshal.ReadByte(i2, i));
+            }
+
+            _swCreated.Reset();
+            _swCallback = (device, result, _) => { _swCreateResult = result; _swCreated.Set(); };
+            int hr = SwDeviceCreate(info, friendly, 1, ifaces, 2, _swCallback, IntPtr.Zero, out _swDevice);
+            if (hr < 0 || _swDevice == IntPtr.Zero)
+            {
+                LastError = $"SwDeviceCreate 0x{hr:X8}";
+                CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate failed HRESULT=0x{hr:X8}");
+                LogMessage?.Invoke(this, $"ساخت دستگاه دوربین مجازی Windows 10 ناموفق بود: SwDeviceCreate 0x{hr:X8}");
+                Cleanup();
+                return;
+            }
+            if (!_swCreated.Wait(TimeSpan.FromSeconds(10)) || _swCreateResult < 0)
+            {
+                LastError = $"SwDeviceCreate callback 0x{_swCreateResult:X8}";
+                CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate callback failed HRESULT=0x{_swCreateResult:X8}");
+                LogMessage?.Invoke(this, $"فعال‌سازی دستگاه دوربین مجازی Windows 10 ناموفق بود: 0x{_swCreateResult:X8}");
+                Cleanup();
+                return;
+            }
+            _cameraStarted = true;
+            IsStarted = true;
+            IsDeviceInterfacePresent = true;
+            LastError = null;
+            LogMessage?.Invoke(this,
+                "دوربین مجازی SnapCam Camera از مسیر Windows 10 (SwDevice) برای Windows Camera فعال شد.");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MfVirtualCamera", "SwDeviceCreate exception", ex);
+            LastError = $"SwDeviceCreate: {ex.Message}";
+            LogMessage?.Invoke(this, $"خطای دوربین مجازی Windows 10: {ex.Message}");
+            Cleanup();
+        }
+        finally
+        {
+            foreach (IntPtr b in buffers) Marshal.FreeHGlobal(b);
+        }
     }
 
     public void Dispose()

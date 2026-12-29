@@ -29,15 +29,15 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
         }
         else if (_state.MfVirtualCamera.IsStarted)
         {
-            MfStatusText.Text = "فعال و ثبت‌شده";
+            MfStatusText.Text = $"فعال و ثبت‌شده — {_state.MfVirtualCamera.PathLabel}";
             MfPill.Style = (Style)FindResource("ConnectedPill");
         }
         else
         {
             // Registered but activation failed: app runs DirectShow-only.
             MfStatusText.Text = _state.MfVirtualCamera.LastError is { } err
-                ? $"ثبت‌شده، فعال‌سازی ناموفق ({err})"
-                : "ثبت‌شده، در انتظار فعال‌سازی";
+                ? $"ثبت‌شده، فعال‌سازی ناموفق ({err}) — {_state.MfVirtualCamera.PathLabel}"
+                : $"ثبت‌شده، در انتظار فعال‌سازی — {_state.MfVirtualCamera.PathLabel}";
             MfPill.Style = (Style)FindResource("WaitingPill");
         }
 

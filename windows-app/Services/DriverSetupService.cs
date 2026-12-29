@@ -184,6 +184,17 @@ public sealed class DriverSetupService
                 bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
                 bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
                 bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
+                // Windows 10 Frame Server path: device-interface parameters
+                // pointing at our IMFActivate CLSID (CustomCaptureSourceClsid).
+                // Non-fatal step; runtime SwDeviceCreate creates the device.
+                foreach (string ifaceGuid in new[]
+                    { "{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", "{E5323777-F976-4F5B-9B55-B94699C46E44}" })
+                {
+                    string devParams = $@"HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{ifaceGuid}\##?#ROOT#MEDIA#SnapCamCamera#{ifaceGuid}\#\Device Parameters";
+                    bat.AppendLine($"reg add \"{devParams}\" /v FriendlyName /t REG_SZ /d \"SnapCam Camera\" /f >nul 2>&1");
+                    bat.AppendLine($"reg add \"{devParams}\" /v CustomCaptureSourceClsid /t REG_SZ /d \"{MfVirtualCamClsid}\" /f >nul 2>&1");
+                }
+                bat.AppendLine($"echo STEP^|MfDeviceInterface^|%errorlevel%>>\"{logPath}\"");
             }
             await File.WriteAllTextAsync(batPath, bat.ToString(), ct);
 
@@ -217,6 +228,7 @@ public sealed class DriverSetupService
             {
                 report.Add(StepFa("MfCopy", "کپی DLL مدیافاندیشن به ProgramData"));
                 report.Add(StepFa("MfRegister", "ثبت Media Foundation"));
+                report.Add(StepFa("MfDeviceInterface", "رابط دستگاه Windows Camera"));
             }
             string stepsText = string.Join("؛ ", report);
 
