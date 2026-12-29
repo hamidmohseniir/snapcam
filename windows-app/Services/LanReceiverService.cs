@@ -25,6 +25,9 @@ public sealed class LanReceiverService : IDisposable
     private readonly int _port;
     private bool _authenticated;
     private long _framePacketsReceived;
+    private DateTime _lastActivityUtc = DateTime.MinValue;
+    private CancellationTokenSource? _clientCts;
+    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(12);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public string PairingToken { get; private set; }
@@ -98,8 +101,30 @@ public sealed class LanReceiverService : IDisposable
         finally { _sendLock.Release(); }
     }
 
-    public void DisconnectClient()
+    /// <summary>
+    /// Disconnect the phone. When <paramref name="sendNotice"/> is true (user
+    /// pressed disconnect, receiver stopping, app closing) a token-bearing
+    /// "disconnect" control message is sent first so Android immediately
+    /// stops streaming instead of auto-reconnecting. Internal cleanup after
+    /// EOF / a remote disconnect passes false to avoid echoing it back.
+    /// </summary>
+    public void DisconnectClient(bool sendNotice = false, string reason = "windows_disconnect")
     {
+        if (sendNotice && _authenticated && _stream != null)
+        {
+            try
+            {
+                var envelope = new ControlEnvelope
+                {
+                    Type = ControlMessageTypes.Disconnect,
+                    Payload = JsonSerializer.SerializeToElement(new { reason }),
+                };
+                // Best effort with a short cap so app shutdown never hangs.
+                SendControlAsync(envelope).Wait(TimeSpan.FromMilliseconds(750));
+            }
+            catch { /* phone may already be gone; socket close still syncs it */ }
+        }
+        try { _clientCts?.Cancel(); } catch { }
         try { _stream?.Dispose(); } catch { }
         try { _client?.Dispose(); } catch { }
         bool wasAuthenticated = _authenticated;
@@ -116,14 +141,23 @@ public sealed class LanReceiverService : IDisposable
             try
             {
                 var client = await _listener.AcceptTcpClientAsync(ct);
-                DisconnectClient();
+                DisconnectClient(sendNotice: true, reason: "replaced_by_new_connection");
                 client.NoDelay = true;
                 _client = client;
                 _stream = client.GetStream();
                 LogMessage?.Invoke(this, $"درخواست اتصال از {client.Client.RemoteEndPoint}");
-                await ReadClientLoopAsync(_stream, ct);
+                _clientCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _ = HeartbeatWatchdogAsync(_clientCts.Token);
+                await ReadClientLoopAsync(_stream, _clientCts.Token);
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException)
+            {
+                // Per-client cancellation (user/remote disconnect) must not
+                // stop the listener: only receiver shutdown ends the loop,
+                // so reconnecting after either-side disconnect works.
+                if (ct.IsCancellationRequested) break;
+                DisconnectClient();
+            }
             catch (Exception ex) when (ex is System.IO.IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
             {
                 // Normal phone disconnect / socket close is not an error.
@@ -154,6 +188,7 @@ public sealed class LanReceiverService : IDisposable
 
             byte[] payload = new byte[length];
             if (!await ReadExactAsync(stream, payload, ct)) break;
+            _lastActivityUtc = DateTime.UtcNow;
 
             if (type == PacketTypeControl)
             {
@@ -170,8 +205,17 @@ public sealed class LanReceiverService : IDisposable
                 {
                     _authenticated = true;
                     _framePacketsReceived = 0;
+                    _lastActivityUtc = DateTime.UtcNow;
                     ConnectionStateChanged?.Invoke(this, true);
                     await SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Auth });
+                }
+                if (envelope.Type == ControlMessageTypes.Disconnect)
+                {
+                    // Android user ended the session: clear connected state
+                    // immediately (preview placeholder + consumer flags via
+                    // ConnectionStateChanged) and log it as a normal end.
+                    LogMessage?.Invoke(this, "گوشی اتصال را به‌صورت عادی پایان داد.");
+                    break;
                 }
                 ControlReceived?.Invoke(this, envelope);
             }
@@ -193,6 +237,35 @@ public sealed class LanReceiverService : IDisposable
             else break;
         }
         DisconnectClient();
+    }
+
+    // If no frame/control (Android pings every 4s) arrives for 12s the
+    // phone is gone (Wi-Fi drop, app killed): mark disconnected so the UI
+    // and virtual camera do not stay "live" forever. Also ping the phone
+    // every 4s so Android can apply the same timeout when paused.
+    private async Task HeartbeatWatchdogAsync(CancellationToken ct)
+    {
+        int tick = 0;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(2000, ct);
+                if (!_authenticated) continue;
+                if (++tick % 2 == 0)
+                {
+                    try { await SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Ping }, ct); }
+                    catch { /* read loop / timeout will clean up */ }
+                }
+                if (DateTime.UtcNow - _lastActivityUtc > HeartbeatTimeout)
+                {
+                    LogMessage?.Invoke(this, "قطع اتصال گوشی به دلیل نبود پاسخ (heartbeat) تشخیص داده شد.");
+                    DisconnectClient(sendNotice: true, reason: "heartbeat_timeout");
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     private bool TokenMatches(string? supplied)
@@ -259,8 +332,10 @@ public sealed class LanReceiverService : IDisposable
 
     public void Dispose()
     {
+        // Notify Android before closing so it stops streaming/camera and
+        // returns home instead of trying to auto-reconnect to a dead app.
+        DisconnectClient(sendNotice: true, reason: "windows_app_closing");
         _cts?.Cancel();
-        DisconnectClient();
         try { _listener?.Stop(); } catch { }
         _cts?.Dispose();
         IsListening = false;

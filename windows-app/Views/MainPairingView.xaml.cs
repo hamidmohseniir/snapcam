@@ -97,6 +97,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
         }
         else
         {
+            LivePreviewImage.Source = null; // placeholder, not last frozen frame
             PreviewStatePill.Style = (Style)FindResource("WaitingPill");
             PreviewStateText.Text = "متصل نیست — حالت انتظار";
             MetricResText.Text = "—";
@@ -151,7 +152,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
         _forceShowQr = false;
-        _state.LanReceiver.DisconnectClient();
+        _state.LanReceiver.DisconnectClient(sendNotice: true, reason: "windows_user_disconnect");
         RefreshMetrics();
     }
 

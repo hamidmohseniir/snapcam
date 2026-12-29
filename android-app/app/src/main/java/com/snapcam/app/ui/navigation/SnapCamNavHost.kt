@@ -1,9 +1,11 @@
 package com.snapcam.app.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.snapcam.app.ui.screens.HomeScreen
@@ -11,6 +13,7 @@ import com.snapcam.app.ui.screens.LiveStreamScreen
 import com.snapcam.app.ui.screens.OnboardingScreen
 import com.snapcam.app.ui.screens.QrScannerScreen
 import com.snapcam.app.ui.screens.SettingsScreen
+import com.snapcam.app.data.model.ConnectionState
 import com.snapcam.app.viewmodel.MainViewModel
 
 object SnapCamRoutes {
@@ -38,6 +41,17 @@ fun SnapCamNavHost(viewModel: MainViewModel) {
     val updateState by viewModel.updateState.collectAsState()
 
     val startRoute = if (settings.onboardingCompleted) SnapCamRoutes.HOME else SnapCamRoutes.ONBOARDING
+
+    // Windows-side disconnect (or heartbeat loss with no target) ends the
+    // session: leave the live screen and return home automatically.
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    LaunchedEffect(connectionState, activeTarget, currentRoute) {
+        if (currentRoute == SnapCamRoutes.LIVE_STREAM &&
+            connectionState is ConnectionState.Idle && activeTarget == null
+        ) {
+            navController.popBackStack(SnapCamRoutes.HOME, inclusive = false)
+        }
+    }
 
     NavHost(
         navController = navController,

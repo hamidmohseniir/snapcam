@@ -36,6 +36,7 @@ public static class ControlMessageTypes
     public const string Pong = "pong";
     public const string Pause = "pause";
     public const string Resume = "resume";
+    public const string Disconnect = "disconnect";
 }
 
 public sealed record HelloPayload(

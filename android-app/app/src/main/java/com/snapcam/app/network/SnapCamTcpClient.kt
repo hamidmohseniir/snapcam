@@ -11,7 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +92,14 @@ class SnapCamTcpClient(
     private var lastPingSentMs: Long = 0L
 
     @Volatile
+    private var lastPacketReceivedMs: Long = 0L
+
+    // Incremented on every connect/disconnect so a stale loop blocked in
+    // socket IO can never resurrect a session the user already ended.
+    @Volatile
+    private var sessionGeneration: Int = 0
+
+    @Volatile
     private var videoPacketsSent = 0L
 
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
@@ -101,13 +108,14 @@ class SnapCamTcpClient(
     fun isReadyForVideoFrames(): Boolean = isAuthenticated && outputStream != null && !userCancelled.get()
 
     fun connect(target: QrPairingPayload, settings: AppSettings) {
+        val generation = ++sessionGeneration
         userCancelled.set(false)
         lastTarget = target
         currentSettings = settings
-
+        closeSocketQuietly() // unblock any previous session's read loop
         connectionJob?.cancel()
         connectionJob = scope.launch {
-            runConnectLoop(target, isReconnectAttempt = false)
+            runConnectLoop(target, isReconnectAttempt = false, generation = generation)
         }
     }
 
@@ -115,11 +123,11 @@ class SnapCamTcpClient(
         currentSettings = settings
     }
 
-    private suspend fun runConnectLoop(target: QrPairingPayload, isReconnectAttempt: Boolean) {
+    private suspend fun runConnectLoop(target: QrPairingPayload, isReconnectAttempt: Boolean, generation: Int) {
         var attempt = 0
         var isReconnect = isReconnectAttempt
 
-        while (!userCancelled.get() && scope.isActive) {
+        while (!userCancelled.get() && scope.isActive && generation == sessionGeneration) {
             if (isReconnect) {
                 attempt += 1
                 val delaySec = minOf(15, (1 shl (attempt - 1).coerceAtMost(4)))
@@ -148,7 +156,7 @@ class SnapCamTcpClient(
                 startKeepAliveLoop()
                 readIncomingPacketsLoop()
                 // If loop exits normally without user cancel, treat as unexpected drop
-                if (!userCancelled.get()) {
+                if (!userCancelled.get() && generation == sessionGeneration) {
                     closeSocketQuietly()
                     if (!currentSettings.autoReconnect) {
                         _connectionState.value = ConnectionState.Error(
@@ -167,7 +175,7 @@ class SnapCamTcpClient(
                 break
             } catch (e: Exception) {
                 closeSocketQuietly()
-                if (userCancelled.get()) break
+                if (userCancelled.get() || generation != sessionGeneration) break
                 if (!currentSettings.autoReconnect) {
                     _connectionState.value = ConnectionState.Error(
                         messagePersian = mapNetworkErrorToPersian(e),
@@ -249,8 +257,10 @@ class SnapCamTcpClient(
             throw AuthRejectedException(msg)
         }
 
-        // Remove read timeout for long-running streaming session (keepalive handles health)
-        newSocket.soTimeout = 15_000
+        // Short read timeout so the heartbeat check runs regularly:
+        // Windows pings every 4s; 12s of silence means it is gone.
+        newSocket.soTimeout = 5_000
+        lastPacketReceivedMs = System.currentTimeMillis()
         isAuthenticated = true
         videoPacketsSent = 0L
         Log.i("SnapCamTcp", "Authenticated to ${target.host}:${target.port}; ready for H.264 frames")
@@ -282,10 +292,15 @@ class SnapCamTcpClient(
             val packet = try {
                 PacketFraming.readPacket(inp)
             } catch (_: SocketTimeoutException) {
+                if (System.currentTimeMillis() - lastPacketReceivedMs > HEARTBEAT_TIMEOUT_MS) {
+                    Log.w("SnapCamTcp", "Heartbeat timeout: no packet from Windows for ${HEARTBEAT_TIMEOUT_MS}ms")
+                    break
+                }
                 continue
             } catch (_: EOFException) {
                 break
             }
+            lastPacketReceivedMs = System.currentTimeMillis()
 
             if (packet.type == PacketFraming.TYPE_CONTROL) {
                 val text = packet.payload.toString(Charsets.UTF_8)
@@ -340,7 +355,9 @@ class SnapCamTcpClient(
             "resume" -> onRemoteCommand(RemoteControlCommand.Resume)
             "request_keyframe" -> onRemoteCommand(RemoteControlCommand.RequestKeyframe)
             "disconnect" -> {
+                // Windows ended the session: do NOT auto-reconnect.
                 val reason = payload?.get("reason")?.jsonPrimitive?.content
+                sessionGeneration++
                 userCancelled.set(true)
                 closeSocketQuietly()
                 _connectionState.value = ConnectionState.Idle
@@ -415,10 +432,14 @@ class SnapCamTcpClient(
     }
 
     fun disconnect(sendCleanNotice: Boolean = true) {
+        sessionGeneration++
         userCancelled.set(true)
         keepAliveJob?.cancel()
+        val wasAuthenticated = isAuthenticated
         scope.launch {
-            if (sendCleanNotice && isAuthenticated) {
+            // Send the token-bearing disconnect BEFORE closing so Windows
+            // clears its connected/preview state immediately.
+            if (sendCleanNotice && wasAuthenticated) {
                 runCatching {
                     sendControlEnvelopeSync(
                         type = "disconnect",
@@ -427,8 +448,12 @@ class SnapCamTcpClient(
                     )
                 }
             }
-            connectionJob?.cancelAndJoin()
+            // Close the socket BEFORE joining the connection job: that job
+            // is blocked in a socket read that coroutine cancellation
+            // cannot interrupt, so cancelAndJoin() here deadlocked and
+            // Windows stayed "connected" forever.
             closeSocketQuietly()
+            connectionJob?.cancel()
             withContext(Dispatchers.Main) {
                 _connectionState.value = ConnectionState.Idle
             }
@@ -465,4 +490,8 @@ class SnapCamTcpClient(
     }
 
     private class AuthRejectedException(message: String) : IOException(message)
+
+    companion object {
+        const val HEARTBEAT_TIMEOUT_MS: Long = 12_000L
+    }
 }
