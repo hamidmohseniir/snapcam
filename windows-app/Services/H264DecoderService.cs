@@ -176,7 +176,7 @@ public sealed class H264DecoderService : IDisposable
         if (_transform != IntPtr.Zero) return true;
         if (!_mfStarted)
         {
-            int hr = MFStartup(MfVersion, 0);
+            int hr = MediaFoundationPlatform.Acquire();
             if (hr < 0) { ReportError($"راه‌اندازی Media Foundation ناموفق بود (HRESULT 0x{hr:X8})."); return false; }
             _mfStarted = true;
         }
@@ -689,10 +689,6 @@ public sealed class H264DecoderService : IDisposable
     private static int SampleAddBuffer(IntPtr self, IntPtr buffer) => Vt<AddBufferDelegate>(self, 42)(self, buffer);
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
-    private static extern int MFStartup(int version, uint flags);
-    [DllImport("mfplat.dll", ExactSpelling = true)]
-    private static extern int MFShutdown();
-    [DllImport("mfplat.dll", ExactSpelling = true)]
     private static extern int MFCreateMediaType(out IntPtr mediaType);
     [DllImport("mfplat.dll", ExactSpelling = true)]
     private static extern int MFCreateSample(out IntPtr sample);
@@ -719,7 +715,7 @@ public sealed class H264DecoderService : IDisposable
             }
             if (_mfStarted)
             {
-                try { MFShutdown(); } catch { /* ignore */ }
+                MediaFoundationPlatform.Release();
                 _mfStarted = false;
             }
         }

@@ -52,9 +52,12 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
 
     private async void RegisterDll_Click(object sender, RoutedEventArgs e)
     {
-        var (_, msg) = await _state.DriverSetup.RegisterVirtualCamElevatedAsync();
+        SummaryText.Text = "در حال تعمیر درایورها...";
+        var (ok, msg) = await _state.DriverSetup.RegisterVirtualCamElevatedAsync();
         _state.AddLog(msg);
+        if (ok) _state.RestartMfVirtualCamera();
         await RefreshAsync();
+        SummaryText.Text = msg;
     }
 
     private async void AddFirewall_Click(object sender, RoutedEventArgs e)

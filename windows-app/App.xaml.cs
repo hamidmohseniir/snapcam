@@ -10,6 +10,45 @@ public partial class App : System.Windows.Application
     private MainWindow? _mainWindow;
     private TrayPopupWindow? _trayPopup;
     private System.Windows.Forms.NotifyIcon? _notifyIcon;
+    private System.Threading.Mutex? _instanceMutex;
+    private System.Threading.EventWaitHandle? _showWindowEvent;
+    private System.Threading.Thread? _showWindowThread;
+
+    // Single instance: a second launch used to bind port 8443 again
+    // ("only one usage of each socket address") and Start a second MF
+    // session camera with the same source id (MF_E_SHUTDOWN 0xC00D3E85).
+    // Now it just signals the running instance to show its window.
+    private bool ClaimSingleInstance()
+    {
+        _instanceMutex = new System.Threading.Mutex(true, @"Local\SnapCam.Windows.SingleInstance", out bool createdNew);
+        if (!createdNew)
+        {
+            try
+            {
+                using var existing = System.Threading.EventWaitHandle.OpenExisting(@"Local\SnapCam.Windows.ShowWindow");
+                existing.Set();
+            }
+            catch { /* first instance may still be starting */ }
+            return false;
+        }
+        _showWindowEvent = new System.Threading.EventWaitHandle(
+            false, System.Threading.EventResetMode.AutoReset, @"Local\SnapCam.Windows.ShowWindow");
+        _showWindowThread = new System.Threading.Thread(() =>
+        {
+            while (_showWindowEvent.WaitOne())
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_mainWindow == null) return;
+                    _mainWindow.Show();
+                    _mainWindow.WindowState = WindowState.Normal;
+                    _mainWindow.Activate();
+                }));
+            }
+        }) { IsBackground = true, Name = "SnapCamShowWindow" };
+        _showWindowThread.Start();
+        return true;
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -28,6 +67,12 @@ public partial class App : System.Windows.Application
             CrashLog.Write("TaskScheduler", "Unobserved task exception", args.Exception);
             args.SetObserved();
         };
+        if (!ClaimSingleInstance())
+        {
+            CrashLog.Write("App", "Second instance exited; existing window focused");
+            Shutdown();
+            return;
+        }
         CrashLog.Write("App", "SnapCam Windows started");
         base.OnStartup(e);
         State = new AppState();

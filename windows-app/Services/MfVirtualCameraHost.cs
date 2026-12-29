@@ -16,6 +16,7 @@ public sealed class MfVirtualCameraHost : IDisposable
 
     private IntPtr _virtualCamera;
     private bool _mfStarted;
+    private bool _cameraStarted;
     private bool _disposed;
 
     // MFVirtualCameraType / Lifetime / Access (mfvirtualcamera.h)
@@ -41,12 +42,6 @@ public sealed class MfVirtualCameraHost : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int VirtualCameraNoArgDelegate(IntPtr self);
 
-    [DllImport("mfplat.dll", ExactSpelling = true)]
-    private static extern int MFStartup(uint version, uint dwFlags);
-
-    [DllImport("mfplat.dll", ExactSpelling = true)]
-    private static extern int MFShutdown();
-
     [DllImport("mfsensorgroup.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern int MFCreateVirtualCamera(
         int type, int lifetime, int access,
@@ -54,8 +49,6 @@ public sealed class MfVirtualCameraHost : IDisposable
         IntPtr categories, uint categoryCount,
         out IntPtr virtualCamera);
 
-    private const uint MfVersion = 0x00020070; // MF_VERSION
-    private const uint MfStartupFull = 0;
 
     public static bool IsSupported =>
         OperatingSystem.IsWindows() && Environment.OSVersion.Version.Build >= 22000;
@@ -78,7 +71,7 @@ public sealed class MfVirtualCameraHost : IDisposable
         }
         try
         {
-            int hr = MFStartup(MfVersion, MfStartupFull);
+            int hr = MediaFoundationPlatform.Acquire();
             if (hr < 0)
             {
                 LastError = $"MFStartup 0x{hr:X8}";
@@ -104,12 +97,14 @@ public sealed class MfVirtualCameraHost : IDisposable
             if (hr < 0)
             {
                 LastError = $"IMFVirtualCamera::Start 0x{hr:X8}";
-                LogMessage?.Invoke(this,
-                    $"شروع دوربین مجازی Windows Camera ناموفق بود: 0x{hr:X8}؛ ثبت DLL را از صفحه درایورها تعمیر کنید.");
+                LogMessage?.Invoke(this, hr == unchecked((int)0xC00D3E85)
+                    ? $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8} (MF_E_SHUTDOWN)؛ ثبت DLL سالم است و تعمیر لازم نیست. معمولاً نمونه دیگری از SnapCam در حال اجراست یا session قبلی دوربین هنوز آزاد نشده؛ نمونه‌های دیگر را ببندید و SnapCam را یک‌بار کامل ببندید و باز کنید."
+                    : $"شروع دوربین مجازی Windows Camera ناموفق بود: IMFVirtualCamera::Start 0x{hr:X8}.");
                 Cleanup();
                 return;
             }
 
+            _cameraStarted = true;
             IsStarted = true;
             LastError = null;
             LogMessage?.Invoke(this,
@@ -144,10 +139,13 @@ public sealed class MfVirtualCameraHost : IDisposable
         // second call (Dispose after a failed Start) is a no-op and the COM
         // object can never be released twice.
         IntPtr camera = _virtualCamera;
+        bool wasStarted = _cameraStarted;
         _virtualCamera = IntPtr.Zero;
+        _cameraStarted = false;
         IsStarted = false;
         if (camera != IntPtr.Zero)
         {
+            if (wasStarted)
             try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotStop)(camera); }
             catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "Stop failed", ex); }
             try { GetVtableMethod<VirtualCameraNoArgDelegate>(camera, SlotShutdown)(camera); }
@@ -158,9 +156,18 @@ public sealed class MfVirtualCameraHost : IDisposable
         if (_mfStarted)
         {
             _mfStarted = false;
-            try { MFShutdown(); }
-            catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "MFShutdown failed", ex); }
+            MediaFoundationPlatform.Release();
         }
+    }
+
+    /// <summary>Full teardown + fresh camera object, e.g. after driver
+    /// repair, so no app restart is needed and a shutdown object is
+    /// never Started again.</summary>
+    public void Restart(DriverSetupService driverSetup)
+    {
+        if (_disposed) return;
+        Cleanup();
+        Start(driverSetup);
     }
 
     public void Dispose()

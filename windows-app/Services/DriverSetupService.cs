@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.IO;
 using Microsoft.Win32;
 
@@ -95,15 +96,36 @@ public sealed class DriverSetupService
             var fb = new FileInfo(b);
             if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
             using var sha = System.Security.Cryptography.SHA256.Create();
-            using var sa = File.OpenRead(a);
-            using var sb = File.OpenRead(b);
+            // Frame Server may hold the installed DLL open; shared read
+            // must not make the check fail forever.
+            using var sa = new FileStream(a, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var sb = new FileStream(b, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
             return sha.ComputeHash(sa).SequenceEqual(sha.ComputeHash(sb));
         }
         catch { return false; }
     }
 
-    /// <summary>True only when the MF CLSID points at the ProgramData copy and
-    /// that copy is byte-identical to the bundled DLL of this version.</summary>
+    /// <summary>Version-based freshness: every rebuild changes DLL bytes,
+    /// so a hash check forced repair+UAC on every app update. Compare the
+    /// file version resource instead; DLLs without version info count as
+    /// matching when the registered path is correct (repair still copies
+    /// the bundled DLL over).</summary>
+    private static bool VersionsMatch(string a, string b)
+    {
+        try
+        {
+            string? va = FileVersionInfo.GetVersionInfo(a).FileVersion;
+            string? vb = FileVersionInfo.GetVersionInfo(b).FileVersion;
+            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return true;
+            return string.Equals(va.Trim(), vb.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return true; }
+    }
+
+    /// <summary>True only when the MF CLSID points at the ProgramData copy
+    /// and that copy's version matches the bundled DLL.</summary>
     public bool IsMfVirtualCamRegistered()
     {
         string? registered = RegisteredMfDllPath();
@@ -112,7 +134,7 @@ public sealed class DriverSetupService
                 StringComparison.OrdinalIgnoreCase))
             return false;
         string bundled = ResolveMfDllPath();
-        return !File.Exists(bundled) || FilesIdentical(bundled, registered);
+        return !File.Exists(bundled) || VersionsMatch(bundled, registered);
     }
 
     public bool NeedsDriverRepair() => !IsVirtualCamRegistered() || !IsMfVirtualCamRegistered();
@@ -134,44 +156,85 @@ public sealed class DriverSetupService
         string mfBundled = ResolveMfDllPath();
         string mfInstalled = InstalledMfDllPath();
         bool hasMf = File.Exists(mfBundled);
+        string mfDir = Path.GetDirectoryName(mfInstalled)!;
+        string stamp = Guid.NewGuid().ToString("N");
+        string batPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.bat");
+        string logPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.log");
 
         try
         {
-            // One UAC prompt: register DirectShow DLL, copy MF DLL to
-            // ProgramData (Frame Server cannot load from the user profile)
-            // and register it machine-wide.
-            string command = $"regsvr32 /s \"{dllPath}\"";
+            // One UAC prompt, but independent steps (no && chain): a locked
+            // MF DLL or one failing step must not silently skip the rest.
+            // Each step logs STEP|name|errorlevel so the UI can show exactly
+            // which step failed. Copy falls back to renaming the locked
+            // installed DLL aside, then copying fresh.
+            var bat = new StringBuilder();
+            bat.AppendLine("@echo off");
+            bat.AppendLine($"regsvr32 /s \"{dllPath}\"");
+            bat.AppendLine($"echo STEP^|DirectShow^|%errorlevel%>>\"{logPath}\"");
             if (hasMf)
             {
-                string mfDir = Path.GetDirectoryName(mfInstalled)!;
-                command += $" && if not exist \"{mfDir}\" mkdir \"{mfDir}\"" +
-                           $" && copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul" +
-                           $" && regsvr32 /s \"{mfInstalled}\"";
+                bat.AppendLine($"if not exist \"{mfDir}\" mkdir \"{mfDir}\"");
+                bat.AppendLine($"echo STEP^|MfMkdir^|%errorlevel%>>\"{logPath}\"");
+                bat.AppendLine($"copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
+                bat.AppendLine("if errorlevel 1 (");
+                bat.AppendLine($"  ren \"{mfInstalled}\" \"SnapCamMfVirtualCam.dll.old-{stamp}\" >nul 2>&1");
+                bat.AppendLine($"  copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
+                bat.AppendLine(")");
+                bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
+                bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
+                bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
             }
+            await File.WriteAllTextAsync(batPath, bat.ToString(), ct);
+
             using var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = $"/c {command}",
+                Arguments = $"/c \"{batPath}\"",
                 Verb = "runas",
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
             });
             if (proc == null) return (false, "اجرای ثبت درایور لغو شد.");
             await proc.WaitForExitAsync(ct);
-            if (proc.ExitCode != 0)
-                return (false, $"ثبت درایور با کد خطای {proc.ExitCode} متوقف شد.");
+
+            var steps = new Dictionary<string, int>();
+            if (File.Exists(logPath))
+            {
+                foreach (string line in await File.ReadAllLinesAsync(logPath, ct))
+                {
+                    string[] parts = line.Trim().Split('|');
+                    if (parts.Length == 3 && parts[0] == "STEP" &&
+                        int.TryParse(parts[2], out int code))
+                        steps[parts[1]] = code;
+                }
+            }
+            string StepFa(string key, string fa) =>
+                !steps.TryGetValue(key, out int c) ? $"{fa}: اجرا نشد"
+                : c == 0 ? $"{fa}: موفق" : $"{fa}: ناموفق (کد {c})";
+            var report = new List<string> { StepFa("DirectShow", "ثبت DirectShow") };
+            if (hasMf)
+            {
+                report.Add(StepFa("MfCopy", "کپی DLL مدیافاندیشن به ProgramData"));
+                report.Add(StepFa("MfRegister", "ثبت Media Foundation"));
+            }
+            string stepsText = string.Join("؛ ", report);
+
             bool dsOk = IsVirtualCamRegistered();
             bool mfOk = !hasMf || IsMfVirtualCamRegistered();
             if (dsOk && mfOk)
-                return (true, hasMf
-                    ? "هر دو درایور دوربین مجازی (OBS/Chrome و Windows Camera) ثبت و مسیرشان تأیید شد. SnapCam را یک‌بار ببندید و باز کنید."
-                    : "درایور دوربین مجازی نسخه فعلی با موفقیت ثبت و مسیر آن تأیید شد.");
+                return (true, $"تعمیر درایور انجام شد ({stepsText}).");
             return (false,
-                $"ثبت انجام شد ولی تأیید مسیر کامل نشد؛ DirectShow: {RegisteredDllPath() ?? "نامشخص"}، Media Foundation: {RegisteredMfDllPath() ?? "نامشخص"}");
+                $"تعمیر کامل نشد ({stepsText})؛ مسیر ثبت DirectShow: {RegisteredDllPath() ?? "نامشخص"}، Media Foundation: {RegisteredMfDllPath() ?? "نامشخص"}");
         }
         catch (Exception ex)
         {
             return (false, $"خطا در ثبت درایور: {ex.Message}");
+        }
+        finally
+        {
+            try { File.Delete(batPath); } catch { }
+            try { File.Delete(logPath); } catch { }
         }
     }
 

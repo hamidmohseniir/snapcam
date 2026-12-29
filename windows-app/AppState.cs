@@ -238,6 +238,19 @@ public sealed class AppState : IDisposable
         RaiseStatusChanged();
     }
 
+    /// <summary>After driver repair: recreate the MF camera in-process
+    /// instead of telling the user to restart the app.</summary>
+    public void RestartMfVirtualCamera()
+    {
+        try { MfVirtualCamera.Restart(DriverSetup); }
+        catch (Exception ex)
+        {
+            CrashLog.Write("MfVirtualCamera", "Restart after repair failed", ex);
+            AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
+        }
+        RaiseStatusChanged();
+    }
+
     public void AddLog(string message)
     {
         string line = $"[{DateTime.Now:HH:mm:ss}] {message}";
@@ -266,8 +279,8 @@ public sealed class AppState : IDisposable
         UsbAdb.Dispose();
         Signaling.Dispose();
         Updater.Dispose();
-        H264Decoder.Dispose();
         MfVirtualCamera.Dispose();
+        H264Decoder.Dispose();
         VirtualCam.Dispose();
     }
 }

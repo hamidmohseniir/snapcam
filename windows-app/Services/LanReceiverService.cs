@@ -75,7 +75,20 @@ public sealed class LanReceiverService : IDisposable
         if (IsListening) return;
         _cts = new CancellationTokenSource();
         _listener = new TcpListener(IPAddress.Any, _port);
-        _listener.Start();
+        // Allow quick restart after close (TIME_WAIT) instead of failing
+        // with "only one usage of each socket address".
+        _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        try
+        {
+            _listener.Start();
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            IsListening = false;
+            LogMessage?.Invoke(this,
+                $"پورت {_port} در حال استفاده است؛ احتمالاً نمونه دیگری از SnapCam در حال اجراست. آن را ببندید و دوباره تلاش کنید.");
+            return;
+        }
         IsListening = true;
         LogMessage?.Invoke(this, $"شنود شبکه محلی روی پورت {_port} آغاز شد.");
         _ = AcceptLoopAsync(_cts.Token);
