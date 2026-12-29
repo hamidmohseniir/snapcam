@@ -227,28 +227,51 @@ public sealed class AppState : IDisposable
     /// Called only after the main window is shown, and fully fault-isolated:
     /// any MF failure is logged and the app keeps running DirectShow-only.
     /// </summary>
-    public void StartMfVirtualCamera()
+    private int _mfStartInFlight;
+
+    // MF start (incl. SwDeviceCreate + up to 10s callback wait) runs on a
+    // background thread: it must never block the UI thread / freeze buttons,
+    // and any MF failure degrades to DirectShow-only with the app alive.
+    public void StartMfVirtualCamera() => _ = StartMfVirtualCameraAsync();
+
+    private async Task StartMfVirtualCameraAsync()
     {
-        try { MfVirtualCamera.Start(DriverSetup); }
+        if (Interlocked.Exchange(ref _mfStartInFlight, 1) == 1) return;
+        try
+        {
+            await Task.Run(() => MfVirtualCamera.Start(DriverSetup));
+        }
         catch (Exception ex)
         {
             CrashLog.Write("MfVirtualCamera", "Start failed; DirectShow-only fallback", ex);
             AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
         }
-        RaiseStatusChanged();
+        finally
+        {
+            Interlocked.Exchange(ref _mfStartInFlight, 0);
+            RaiseStatusChanged();
+        }
     }
 
     /// <summary>After driver repair: recreate the MF camera in-process
     /// instead of telling the user to restart the app.</summary>
-    public void RestartMfVirtualCamera()
+    public async Task RestartMfVirtualCamera()
     {
-        try { MfVirtualCamera.Restart(DriverSetup); }
+        if (Interlocked.Exchange(ref _mfStartInFlight, 1) == 1) return;
+        try
+        {
+            await Task.Run(() => MfVirtualCamera.Restart(DriverSetup));
+        }
         catch (Exception ex)
         {
             CrashLog.Write("MfVirtualCamera", "Restart after repair failed", ex);
             AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
         }
-        RaiseStatusChanged();
+        finally
+        {
+            Interlocked.Exchange(ref _mfStartInFlight, 0);
+            RaiseStatusChanged();
+        }
     }
 
     public void AddLog(string message)
