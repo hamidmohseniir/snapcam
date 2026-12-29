@@ -12,6 +12,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
     private readonly AppState _state;
     private bool _torchOn;
     private bool _forceShowQr;
+    private int _previewQueued;
 
     public MainPairingView(AppState state)
     {
@@ -19,13 +20,29 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
         InitializeComponent();
         RefreshQr();
         _state.StatusChanged += (_, _) => Dispatcher.Invoke(RefreshMetrics);
-        _state.PreviewFrameReady += (_, frame) => Dispatcher.BeginInvoke(() =>
+        _state.PreviewFrameReady += (_, frame) =>
         {
-            var bmp = BitmapSource.Create(frame.Width, frame.Height, 96, 96,
-                PixelFormats.Bgra32, null, frame.Bgra, frame.Width * 4);
-            bmp.Freeze();
-            LivePreviewImage.Source = bmp;
-        });
+            // Coalesce: never queue more than one preview frame on the UI
+            // thread; an unbounded 30fps queue of multi-MB frames OOM-crashes.
+            if (System.Threading.Interlocked.Exchange(ref _previewQueued, 1) == 1) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                System.Threading.Interlocked.Exchange(ref _previewQueued, 0);
+                try
+                {
+                    if (frame.Width <= 0 || frame.Height <= 0 ||
+                        frame.Bgra.Length < (long)frame.Width * frame.Height * 4) return;
+                    var bmp = BitmapSource.Create(frame.Width, frame.Height, 96, 96,
+                        PixelFormats.Bgra32, null, frame.Bgra, frame.Width * 4);
+                    bmp.Freeze();
+                    LivePreviewImage.Source = bmp;
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Write("Preview", "BitmapSource.Create failed", ex);
+                }
+            });
+        };
     }
 
     public void ShowReconnectBanner(string message)

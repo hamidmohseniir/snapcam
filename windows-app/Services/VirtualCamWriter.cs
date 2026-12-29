@@ -56,6 +56,7 @@ public sealed class VirtualCamWriter : IDisposable
     private uint _writeSlot;
     private ulong _frameIndex;
     private bool _disposed;
+    private readonly object _lock = new();
 
     public bool IsInitialized => _accessor != null;
 
@@ -95,9 +96,15 @@ public sealed class VirtualCamWriter : IDisposable
         bool isPaused,
         bool isMirrored)
     {
+        lock (_lock)
+        {
+        if (_disposed) return;
+        if (width == 0 || height == 0 || width > MaxWidth || height > MaxHeight ||
+            stride < width * (format == PixelFormat.Rgb24 ? 3u : format == PixelFormat.Nv12 ? 1u : 4u) ||
+            frameData.Length > SlotPayloadSize ||
+            (long)stride * height > frameData.Length)
+            return; // drop malformed frame instead of corrupting shared memory
         if (_accessor == null) Initialize();
-        if (frameData.Length > SlotPayloadSize)
-            throw new ArgumentOutOfRangeException(nameof(frameData), "Frame exceeds ring buffer slot capacity.");
 
         uint nextSlot = (_writeSlot + 1) % RingSlotCount;
         long headerSize = Marshal.SizeOf<SharedHeader>();
@@ -110,6 +117,7 @@ public sealed class VirtualCamWriter : IDisposable
             _accessor!.SafeMemoryMappedViewHandle.AcquirePointer(ref basePtr);
             try
             {
+                if (basePtr == null) return;
                 frameData.CopyTo(new Span<byte>(basePtr + slotOffset, frameData.Length));
             }
             finally
@@ -144,11 +152,14 @@ public sealed class VirtualCamWriter : IDisposable
         _accessor!.Write(0, ref header);
         _writeSlot = nextSlot;
         _frameEvent?.Set();
+        }
     }
 
     public void SetStateFlags(bool isConnected, bool isPaused)
     {
-        if (_accessor == null) return;
+        lock (_lock)
+        {
+        if (_disposed || _accessor == null) return;
         _accessor.Read(0, out SharedHeader header);
         uint flags = 0;
         if (isConnected) flags |= FlagConnected;
@@ -157,6 +168,7 @@ public sealed class VirtualCamWriter : IDisposable
         header.Timestamp100ns = DateTime.UtcNow.Ticks;
         _accessor.Write(0, ref header);
         _frameEvent?.Set();
+        }
     }
 
     public void Dispose()

@@ -41,16 +41,20 @@ public sealed class H264DecoderService : IDisposable
     private const int HrStreamChange = unchecked((int)0xC00D6D61);    // MF_E_TRANSFORM_STREAM_CHANGE
     private const int HrNotAccepting = unchecked((int)0xC00D36B5);    // MF_E_NOTACCEPTING
     private const int HrNoMoreTypes = unchecked((int)0xC00D36B9);     // MF_E_NO_MORE_TYPES
+    private const int HrFail = unchecked((int)0x80004005);
+    private const uint CoInitMultithreaded = 0x0;
 
     private readonly object _lock = new();
     private IntPtr _transform;
     private bool _mfStarted;
     private bool _typesSet;
+    private bool _streamingStarted;
     private bool _disposed;
     private int _width;
     private int _height;
     private int _outputStride;
     private uint _outputBufferSize;
+    private bool _outputProvidesSamples;
     private long _frameIndex;
     private string? _lastError;
 
@@ -71,7 +75,8 @@ public sealed class H264DecoderService : IDisposable
         var frames = new List<DecodedFrame>();
         lock (_lock)
         {
-            if (_disposed || annexB.Length == 0) return frames;
+            if (_disposed || annexB.Length == 0 || annexB.Length > 16 * 1024 * 1024) return frames;
+            int coHr = CoInitializeEx(IntPtr.Zero, CoInitMultithreaded);
             try
             {
                 // Resolution comes from the SPS, not from settings. A new SPS
@@ -93,7 +98,7 @@ public sealed class H264DecoderService : IDisposable
                     _typesSet = false;
                     LogMessage?.Invoke(this, $"SPS در فریم خوانده نشد؛ دیکودر با اندازه مورد انتظار {_width}×{_height} راه‌اندازی می‌شود.");
                 }
-                if (_width <= 0 || _height <= 0)
+                if (_width <= 0 || _height <= 0 || _width > 3840 || _height > 2160)
                 {
                     ReportError("فریم H.264 بدون SPS معتبر رسید؛ منتظر keyframe بعدی می‌مانم.");
                     return frames;
@@ -109,15 +114,20 @@ public sealed class H264DecoderService : IDisposable
                 if (hr < 0)
                 {
                     ReportError($"خطای دیکودر H.264 هنگام دریافت فریم (HRESULT 0x{hr:X8}).");
-                    ResetLocked();
+                    DestroyTransformLocked();
                     return frames;
                 }
                 DrainOutput(frames);
             }
             catch (Exception ex)
             {
+                CrashLog.Write("H264Decoder", "Decode exception; tearing down transform", ex);
                 ReportError($"خطای دیکودر H.264: {ex.Message}");
-                ResetLocked();
+                DestroyTransformLocked();
+            }
+            finally
+            {
+                if (coHr >= 0) CoUninitialize();
             }
         }
         return frames;
@@ -136,8 +146,22 @@ public sealed class H264DecoderService : IDisposable
             try { ProcessMessage(_transform, MftMessageCommandFlush, IntPtr.Zero); } catch { /* ignore */ }
         }
         _typesSet = false;
+        _streamingStarted = false;
         _frameIndex = 0;
         _lastError = null;
+    }
+
+    private void DestroyTransformLocked()
+    {
+        if (_transform != IntPtr.Zero)
+        {
+            try { ProcessMessage(_transform, MftMessageCommandFlush, IntPtr.Zero); } catch { }
+            try { Release(_transform); } catch { }
+            _transform = IntPtr.Zero;
+        }
+        _typesSet = false;
+        _streamingStarted = false;
+        _frameIndex = 0;
     }
 
     private void ReportError(string message)
@@ -176,8 +200,9 @@ public sealed class H264DecoderService : IDisposable
             }
         }
         catch { /* optional */ }
-        ProcessMessage(_transform, MftMessageNotifyBeginStreaming, IntPtr.Zero);
-        ProcessMessage(_transform, MftMessageNotifyStartOfStream, IntPtr.Zero);
+        // NOTE: NOTIFY_BEGIN_STREAMING / START_OF_STREAM are sent only after
+        // input+output types are set (see EnsureTypes); sending them before
+        // SetInputType can put the H.264 MFT into a bad state.
         return true;
     }
 
@@ -200,6 +225,12 @@ public sealed class H264DecoderService : IDisposable
         finally { if (inputType != IntPtr.Zero) Release(inputType); }
 
         if (!NegotiateOutputType()) return false;
+        if (!_streamingStarted)
+        {
+            ProcessMessage(_transform, MftMessageNotifyBeginStreaming, IntPtr.Zero);
+            ProcessMessage(_transform, MftMessageNotifyStartOfStream, IntPtr.Zero);
+            _streamingStarted = true;
+        }
         _typesSet = true;
         _lastError = null;
         return true;
@@ -227,8 +258,13 @@ public sealed class H264DecoderService : IDisposable
                     int w = (int)(packed >> 32), h = (int)(packed & 0xFFFFFFFF);
                     if (w > 0 && h > 0) { _width = w; _height = h; }
                 }
+                if (_width <= 0 || _height <= 0 || _width > 3840 || _height > 2160)
+                {
+                    ReportError($"اندازه خروجی دیکودر نامعتبر است: {_width}×{_height}");
+                    return false;
+                }
                 var strideKey = MfMtDefaultStride;
-                _outputStride = GetUInt32Attr(type, ref strideKey, out uint stride) >= 0 && stride > 0
+                _outputStride = GetUInt32Attr(type, ref strideKey, out uint stride) >= 0 && stride >= (uint)_width && stride <= (uint)(_width * 2 + 256)
                     ? (int)stride : _width;
                 hr = SetOutputType(_transform, 0, type, 0);
                 if (hr < 0)
@@ -236,10 +272,16 @@ public sealed class H264DecoderService : IDisposable
                     ReportError($"تنظیم خروجی NV12 دیکودر ناموفق بود (HRESULT 0x{hr:X8}).");
                     return false;
                 }
-                if (GetOutputStreamInfo(_transform, 0, out var info) >= 0 && info.CbSize > 0)
-                    _outputBufferSize = info.CbSize;
-                else
-                    _outputBufferSize = (uint)(_outputStride * _height * 3 / 2);
+                long nv12Bytes = (long)_outputStride * _height * 3 / 2;
+                _outputBufferSize = (uint)nv12Bytes;
+                _outputProvidesSamples = false;
+                if (GetOutputStreamInfo(_transform, 0, out var info) >= 0)
+                {
+                    if (info.CbSize > _outputBufferSize) _outputBufferSize = info.CbSize;
+                    // MFT_OUTPUT_STREAM_PROVIDES_SAMPLES: caller must pass a
+                    // NULL pSample; the transform allocates its own.
+                    _outputProvidesSamples = (info.Flags & 0x100) != 0;
+                }
                 return true;
             }
             finally { Release(type); }
@@ -253,8 +295,9 @@ public sealed class H264DecoderService : IDisposable
         {
             int hr = MFCreateMemoryBuffer((uint)annexB.Length, out buffer);
             if (hr < 0) return hr;
-            hr = BufferLock(buffer, out IntPtr ptr, out _, out _);
+            hr = BufferLock(buffer, out IntPtr ptr, out uint maxLen, out _);
             if (hr < 0) return hr;
+            if (ptr == IntPtr.Zero || maxLen < (uint)annexB.Length) { BufferUnlock(buffer); return HrFail; }
             try { annexB.Span.CopyTo(new Span<byte>((void*)ptr, annexB.Length)); }
             finally { BufferUnlock(buffer); }
             hr = BufferSetCurrentLength(buffer, (uint)annexB.Length);
@@ -282,13 +325,22 @@ public sealed class H264DecoderService : IDisposable
             IntPtr sample = IntPtr.Zero, buffer = IntPtr.Zero;
             try
             {
-                if (MFCreateMemoryBuffer(_outputBufferSize, out buffer) < 0) return;
-                if (MFCreateSample(out sample) < 0) return;
-                if (SampleAddBuffer(sample, buffer) < 0) return;
+                if (!_outputProvidesSamples)
+                {
+                    if (_outputBufferSize == 0) return;
+                    if (MFCreateMemoryBuffer(_outputBufferSize, out buffer) < 0) return;
+                    if (MFCreateSample(out sample) < 0) return;
+                    if (SampleAddBuffer(sample, buffer) < 0) return;
+                }
 
                 var output = new MftOutputDataBuffer { StreamId = 0, Sample = sample, Status = 0, Events = IntPtr.Zero };
                 int hr = ProcessOutput(_transform, 0, 1, ref output, out _);
                 if (output.Events != IntPtr.Zero) Release(output.Events);
+                // The MFT may replace pSample with its own allocated sample;
+                // that reference is ours to read and release.
+                IntPtr outSample = output.Sample;
+                try
+                {
                 if (hr == HrNeedMoreInput) return;
                 if (hr == HrStreamChange)
                 {
@@ -302,8 +354,14 @@ public sealed class H264DecoderService : IDisposable
                     ReportError($"خطای دیکودر H.264 هنگام خروجی (HRESULT 0x{hr:X8}).");
                     return;
                 }
-                var frame = ReadNv12Sample(sample);
+                if (outSample == IntPtr.Zero) return;
+                var frame = ReadNv12Sample(outSample);
                 if (frame != null) frames.Add(frame);
+                }
+                finally
+                {
+                    if (outSample != IntPtr.Zero && outSample != sample) Release(outSample);
+                }
             }
             finally
             {
@@ -319,19 +377,27 @@ public sealed class H264DecoderService : IDisposable
             return null;
         try
         {
-            if (BufferLock(buffer, out IntPtr ptr, out _, out uint length) < 0) return null;
+            if (BufferLock(buffer, out IntPtr ptr, out uint maxLength, out uint length) < 0) return null;
             try
             {
                 int w = _width, h = _height;
-                if (w <= 0 || h <= 0) return null;
+                if (ptr == IntPtr.Zero || w <= 0 || h <= 0 || w > 3840 || h > 2160) return null;
+                if (length == 0 || length > maxLength) length = maxLength;
                 int stride = _outputStride >= w ? _outputStride : w;
-                // Derive stride from buffer length when the type did not give one.
-                if ((long)stride * h * 3 / 2 > length && h > 0)
+                int minStride = (w + 1) & ~1; // NV12 chroma pairs
+                if (stride < minStride) stride = minStride;
+                long required = (long)stride * h + (long)stride * ((h + 1) / 2);
+                if (required > length)
                 {
-                    int derived = (int)(length * 2L / (3L * h));
-                    if (derived >= w) stride = derived;
+                    // Derive stride from buffer length when the type did not give one.
+                    int derived = (int)(length / (h + (h + 1) / 2));
+                    if (derived >= minStride)
+                    {
+                        stride = derived;
+                        required = (long)stride * h + (long)stride * ((h + 1) / 2);
+                    }
                 }
-                if ((long)stride * h * 3 / 2 > length) return null;
+                if (required > length) return null;
                 var bgra = Nv12ToBgra((byte*)ptr, stride, w, h);
                 return new DecodedFrame(bgra, w, h);
             }
@@ -585,8 +651,10 @@ public sealed class H264DecoderService : IDisposable
 
     private static T Vt<T>(IntPtr self, int index) where T : Delegate
     {
+        if (self == IntPtr.Zero) throw new InvalidOperationException("COM pointer is null");
         IntPtr vtable = Marshal.ReadIntPtr(self);
         IntPtr fn = Marshal.ReadIntPtr(vtable, index * IntPtr.Size);
+        if (fn == IntPtr.Zero) throw new InvalidOperationException($"COM vtable slot {index} is null");
         return Marshal.GetDelegateForFunctionPointer<T>(fn);
     }
 
@@ -631,6 +699,10 @@ public sealed class H264DecoderService : IDisposable
     [DllImport("mfplat.dll", ExactSpelling = true)]
     private static extern int MFCreateMemoryBuffer(uint maxLength, out IntPtr buffer);
     [DllImport("ole32.dll", ExactSpelling = true)]
+    private static extern int CoInitializeEx(IntPtr reserved, uint coInit);
+    [DllImport("ole32.dll", ExactSpelling = true)]
+    private static extern void CoUninitialize();
+    [DllImport("ole32.dll", ExactSpelling = true)]
     private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint clsContext, ref Guid iid, out IntPtr instance);
 
     public void Dispose()
@@ -642,12 +714,12 @@ public sealed class H264DecoderService : IDisposable
             if (_transform != IntPtr.Zero)
             {
                 try { ProcessMessage(_transform, MftMessageNotifyEndStreaming, IntPtr.Zero); } catch { /* ignore */ }
-                Release(_transform);
+                try { Release(_transform); } catch { /* ignore */ }
                 _transform = IntPtr.Zero;
             }
             if (_mfStarted)
             {
-                MFShutdown();
+                try { MFShutdown(); } catch { /* ignore */ }
                 _mfStarted = false;
             }
         }

@@ -113,6 +113,12 @@ public sealed class FrameTransformPipeline
         out int outWidth,
         out int outHeight)
     {
+        if (width <= 0 || height <= 0 || src.Length < (long)width * height * 4)
+        {
+            outWidth = Math.Max(width, 0);
+            outHeight = Math.Max(height, 0);
+            return Array.Empty<byte>();
+        }
         int rot = ((rotationDegrees % 360) + 360) % 360;
         bool swap = rot is 90 or 270;
         outWidth = swap ? height : width;

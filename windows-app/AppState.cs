@@ -99,6 +99,16 @@ public sealed class AppState : IDisposable
 
     private void HandleFramePacket(ReadOnlyMemory<byte> packet)
     {
+        try { HandleFramePacketCore(packet); }
+        catch (Exception ex)
+        {
+            CrashLog.Write("AppState", "Frame packet handling failed", ex);
+            AddLog($"خطای پردازش فریم ثبت شد (crash.log): {ex.Message}");
+        }
+    }
+
+    private void HandleFramePacketCore(ReadOnlyMemory<byte> packet)
+    {
         if (IsPaused) return;
         _framePacketsHandled++;
         bool annexB = H264DecoderService.LooksLikeAnnexB(packet.Span);
@@ -136,6 +146,7 @@ public sealed class AppState : IDisposable
 
     private void PublishBgraFrame(byte[] bgra, int w, int h)
     {
+        if (w <= 0 || h <= 0 || bgra.Length < (long)w * h * 4) return;
         byte[] transformed = FrameTransformPipeline.TransformBgra32(
             bgra, w, h, Settings.RotationDegrees, Settings.MirrorHorizontal,
             out int outW, out int outH);
@@ -148,7 +159,8 @@ public sealed class AppState : IDisposable
             }
             catch (Exception ex) { AddLog($"خطای نوشتن فریم دوربین مجازی: {ex.Message}"); }
         }
-        PreviewFrameReady?.Invoke(this, (transformed, outW, outH));
+        try { PreviewFrameReady?.Invoke(this, (transformed, outW, outH)); }
+        catch (Exception ex) { CrashLog.Write("AppState", "Preview publish failed", ex); }
     }
 
     private void HandleRawFrame(ReadOnlyMemory<byte> packet)
