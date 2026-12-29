@@ -211,16 +211,32 @@ public sealed class LanReceiverService : IDisposable
     {
         try
         {
+            string? best = null; int bestScore = int.MinValue;
+            string[] bad = { "vpn", "virtual", "vmware", "hyper-v", "wsl", "tap", "tun", "mlm", "loopback", "docker" };
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
                 if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-                foreach (var addr in ni.GetIPProperties().UnicastAddresses)
+                var props = ni.GetIPProperties();
+                bool hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                string name = (ni.Name + " " + ni.Description).ToLowerInvariant();
+                foreach (var addr in props.UnicastAddresses)
                 {
-                    if (addr.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(addr.Address))
-                        return addr.Address.ToString();
+                    if (addr.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(addr.Address)) continue;
+                    byte[] b = addr.Address.GetAddressBytes();
+                    int score = 0;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 100;
+                    else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 80;
+                    if (hasGateway) score += 50;
+                    if (b[0] == 192 && b[1] == 168) score += 40;
+                    else if (b[0] == 10) score += 30;
+                    else if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) score -= 40;
+                    else if (b[0] == 169 && b[1] == 254) score -= 200;
+                    if (bad.Any(x => name.Contains(x))) score -= 150;
+                    if (score > bestScore) { bestScore = score; best = addr.Address.ToString(); }
                 }
             }
+            if (best != null) return best;
         }
         catch { /* fallback */ }
         return "127.0.0.1";

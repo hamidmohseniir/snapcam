@@ -118,7 +118,7 @@
                                         </StackPanel>
                                     </Border>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock x:Name="ConnectedNameText" Text="Samsung Galaxy S24" FlowDirection="LeftToRight" FontSize="14" FontWeight="Bold" />
+                                        <TextBlock x:Name="ConnectedNameText" Text="—" FlowDirection="LeftToRight" FontSize="14" FontWeight="Bold" />
                                         <TextBlock Text="متصل و آماده پخش" FontSize="12" Foreground="{StaticResource EmeraldDeepBrush}" />
                                     </StackPanel>
                                 </DockPanel>
@@ -135,11 +135,11 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="نرخ بیت" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
-                                        <TextBlock x:Name="LiveBitrateText" Text="8.0 Mbps" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Left" />
+                                        <TextBlock x:Name="LiveBitrateText" Text="0.0 Mbps" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Left" />
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="تأخیر تصویر" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
-                                        <TextBlock x:Name="LiveLatencyText" Text="18 ms" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldPrimaryBrush}" HorizontalAlignment="Left" />
+                                        <TextBlock x:Name="LiveLatencyText" Text="0 ms" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldPrimaryBrush}" HorizontalAlignment="Left" />
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="کیفیت سیگنال" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />

@@ -54,8 +54,8 @@
                     </Border>
                     <Border x:Name="VirtualCamPill" Style="{StaticResource ConnectedPill}">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="8" Height="8" Fill="{StaticResource StatusConnectedBrush}" Margin="0,0,6,0" />
-                            <TextBlock Text="دوربین مجازی فعال" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" />
+                            <Ellipse x:Name="VirtualCamDot" Width="8" Height="8" Fill="{StaticResource StatusConnectedBrush}" Margin="0,0,6,0" />
+                            <TextBlock x:Name="VirtualCamPillText" Text="دوربین مجازی فعال" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

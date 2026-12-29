@@ -47,7 +47,7 @@ public sealed class DriverSetupService
             "netsh",
             $"advfirewall firewall show rule name=\"{FirewallRuleName}\"",
             ct);
-        return ok && output.Contains(port.ToString(), StringComparison.OrdinalIgnoreCase);
+        return ok && output.Contains("Rule Name:", StringComparison.OrdinalIgnoreCase) && output.Contains(FirewallRuleName, StringComparison.OrdinalIgnoreCase) && output.Contains(port.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<(bool Ok, string Message)> RegisterVirtualCamElevatedAsync(CancellationToken ct = default)

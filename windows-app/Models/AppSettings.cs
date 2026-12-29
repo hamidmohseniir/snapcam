@@ -6,7 +6,7 @@ public sealed class AppSettings
     public int Height { get; set; } = 720;
     public int Fps { get; set; } = 30;
     public int BitrateMbps { get; set; } = 8;
-    public bool MirrorHorizontal { get; set; } = true;
+    public bool MirrorHorizontal { get; set; } = false;
     public int RotationDegrees { get; set; } = 0; // 0, 90, 180, 270
     public string VirtualCameraName { get; set; } = "SnapCam Camera";
     public bool AutoReconnect { get; set; } = true;

@@ -58,7 +58,7 @@ public partial class VideoSettingsView : System.Windows.Controls.UserControl
         _state.Settings.Height = 720;
         _state.Settings.Fps = 30;
         _state.Settings.BitrateMbps = 8;
-        _state.Settings.MirrorHorizontal = true;
+        _state.Settings.MirrorHorizontal = false;
         _state.Settings.RotationDegrees = 0;
         _state.Settings.VirtualCameraName = "SnapCam Camera";
         LoadFromSettings();
