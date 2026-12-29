@@ -106,8 +106,24 @@ class H264Encoder(
             }
         }
 
-        val encoder = MediaCodec.createEncoderByType(MIME_AVC)
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        var encoder = MediaCodec.createEncoderByType(MIME_AVC)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: Exception) {
+            // Some vendor encoders reject optional low-latency/CBR keys.
+            runCatching { encoder.release() }
+            val fallback = MediaFormat.createVideoFormat(MIME_AVC, width, height).apply {
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DEFAULT_I_FRAME_INTERVAL_SEC)
+            }
+            encoder = MediaCodec.createEncoderByType(MIME_AVC)
+            encoder.configure(fallback, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         val surface = encoder.createInputSurface()
         encoder.start()
 

@@ -76,7 +76,7 @@ class CameraStreamManager(
             )
             openCameraInternal(lens)
         }.onFailure { err ->
-            onCameraError("راه‌اندازی دوربین یا کدک H.264 ناموفق بود: ${err.localizedMessage ?: "خطای نامشخص"}")
+            onCameraError("راه‌اندازی دوربین یا کدک H.264 ناموفق بود: ${err.javaClass.simpleName}${err.localizedMessage?.let { ": $it" } ?: ""}")
         }
     }
 

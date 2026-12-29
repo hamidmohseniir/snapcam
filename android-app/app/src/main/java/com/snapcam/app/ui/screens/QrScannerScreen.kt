@@ -107,6 +107,11 @@ fun QrScannerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            // Release CameraX before Live screen opens Camera2 + MediaCodec.
+            runCatching {
+                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            }
+            cameraRef = null
             analyzerExecutor.shutdown()
         }
     }
