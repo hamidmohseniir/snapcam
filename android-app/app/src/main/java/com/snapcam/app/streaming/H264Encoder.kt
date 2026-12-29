@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.Surface
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -21,7 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class H264Encoder(
     private val onEncodedAccessUnit: (annexBData: ByteArray, isKeyframe: Boolean) -> Unit,
-    private val onError: (Throwable) -> Unit
+    private val onError: (Throwable) -> Unit,
+    private val onDiagnostic: (String) -> Unit = {}
 ) {
     companion object {
         const val MIME_AVC = MediaFormat.MIMETYPE_VIDEO_AVC // "video/avc"
@@ -32,6 +34,7 @@ class H264Encoder(
         const val DEFAULT_I_FRAME_INTERVAL_SEC = 2
 
         private val START_CODE_4 = byteArrayOf(0x00, 0x00, 0x00, 0x01)
+        private const val TAG = "SnapCamH264"
     }
 
     @Volatile
@@ -67,6 +70,15 @@ class H264Encoder(
     var currentBitrateBps: Int = DEFAULT_BITRATE_BPS
         private set
 
+    @Volatile
+    private var encodedAccessUnitCount = 0L
+
+    @Volatile
+    private var encoderStartedAtMs = 0L
+
+    @Volatile
+    private var noOutputReported = false
+
     @Synchronized
     fun start(
         width: Int = DEFAULT_WIDTH,
@@ -82,6 +94,9 @@ class H264Encoder(
         currentBitrateBps = bitrateBps
         cachedSpsPpsAnnexB = null
         hasEmittedInitialSpsPps = false
+        encodedAccessUnitCount = 0L
+        encoderStartedAtMs = System.currentTimeMillis()
+        noOutputReported = false
 
         val format = MediaFormat.createVideoFormat(MIME_AVC, width, height).apply {
             setInteger(
@@ -130,6 +145,7 @@ class H264Encoder(
         codec = encoder
         inputSurface = surface
         running.set(true)
+        Log.i(TAG, "Encoder started ${width}x$height fps=$fps bitrate=$bitrateBps name=${runCatching { encoder.name }.getOrDefault("unknown")}")
 
         drainThread = Thread(::drainLoop, "SnapCam-H264Drain").apply {
             priority = Thread.MAX_PRIORITY - 1
@@ -190,8 +206,18 @@ class H264Encoder(
             try {
                 val outIndex = encoder.dequeueOutputBuffer(info, 10_000L)
                 when {
-                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (encodedAccessUnitCount == 0L && !noOutputReported &&
+                            System.currentTimeMillis() - encoderStartedAtMs > 3_000L
+                        ) {
+                            noOutputReported = true
+                            val msg = "کدک H.264 پس از ۳ ثانیه هیچ فریمی تولید نکرد؛ دوربین پیش‌نمایش دارد اما سطح انکودر فریم نمی‌گیرد."
+                            Log.e(TAG, msg)
+                            onDiagnostic(msg)
+                        }
+                    }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        Log.i(TAG, "Encoder output format changed: ${encoder.outputFormat}")
                         cacheSpsPpsFromFormat(encoder.outputFormat)
                     }
                     outIndex >= 0 -> {
@@ -205,6 +231,7 @@ class H264Encoder(
                             val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             if (isConfig) {
                                 cachedSpsPpsAnnexB = normalizeToAnnexB4(raw)
+                                Log.i(TAG, "Encoder codec config SPS/PPS bytes=${raw.size}")
                             } else if (!paused.get()) {
                                 val annexBFrame = normalizeToAnnexB4(raw)
                                 val isKeyframe =
@@ -220,6 +247,13 @@ class H264Encoder(
                                 }
 
                                 if (finalPacket.isNotEmpty()) {
+                                    encodedAccessUnitCount++
+                                    if (encodedAccessUnitCount == 1L || encodedAccessUnitCount == 30L) {
+                                        Log.i(
+                                            TAG,
+                                            "Encoded access unit #$encodedAccessUnitCount bytes=${finalPacket.size} keyframe=$isKeyframe"
+                                        )
+                                    }
                                     onEncodedAccessUnit(finalPacket, isKeyframe)
                                 }
                             }
@@ -228,11 +262,13 @@ class H264Encoder(
                     }
                 }
             } catch (e: IllegalStateException) {
+                Log.e(TAG, "Encoder drain IllegalStateException", e)
                 if (running.get()) {
                     onError(e)
                 }
                 break
             } catch (e: Exception) {
+                Log.e(TAG, "Encoder drain exception", e)
                 if (running.get()) {
                     onError(e)
                 }

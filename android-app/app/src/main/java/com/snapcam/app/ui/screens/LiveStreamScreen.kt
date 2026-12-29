@@ -120,6 +120,14 @@ fun LiveStreamScreen(
                             width: Int,
                             height: Int
                         ) {
+                            // Cap preview stream to encoder size. A full-screen
+                            // portrait SurfaceTexture + 720p MediaCodec surface is
+                            // not a guaranteed Camera2 combination on Xiaomi HALs
+                            // and can starve the encoder while preview still works.
+                            surfaceTexture.setDefaultBufferSize(
+                                settings.resolution.width,
+                                settings.resolution.height
+                            )
                             onPreviewSurfaceReady(Surface(surfaceTexture))
                         }
 

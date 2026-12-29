@@ -105,16 +105,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val connectionState: StateFlow<ConnectionState> = tcpClient.connectionState
 
+    private var encodedFramesDroppedBeforeAuth = 0L
+    private var videoSendFailureReported = false
+
     private val h264Encoder = H264Encoder(
         onEncodedAccessUnit = { annexBFrame, _ ->
-            if (tcpClient.isReadyForVideoFrames() && !_isPaused.value) {
-                tcpClient.sendVideoFrame(annexBFrame)
+            if (_isPaused.value) {
+                // Paused: drop encoded units intentionally.
+            } else if (!tcpClient.isReadyForVideoFrames()) {
+                encodedFramesDroppedBeforeAuth++
+                if (encodedFramesDroppedBeforeAuth == 1L || encodedFramesDroppedBeforeAuth % 90L == 0L) {
+                    android.util.Log.w(
+                        "SnapCamStream",
+                        "Encoded frame dropped, TCP not authenticated ready; count=$encodedFramesDroppedBeforeAuth bytes=${annexBFrame.size}"
+                    )
+                }
+            } else {
+            val sent = tcpClient.sendVideoFrame(annexBFrame)
+            if (!sent && !videoSendFailureReported) {
+                videoSendFailureReported = true
+                viewModelScope.launch {
+                    _uiErrorBanner.value = "ارسال فریم ویدیو به ویندوز ناموفق بود؛ اتصال شبکه را بررسی کنید."
+                }
+            }
             }
         },
         onError = { err ->
             viewModelScope.launch {
-                _uiErrorBanner.value = "خطا در کدک سخت‌افزاری H.264: ${err.localizedMessage ?: "خطای نامشخص"}"
+                _uiErrorBanner.value = "خطا در کدک سخت‌افزاری H.264: ${err.javaClass.simpleName}${err.localizedMessage?.let { ": $it" } ?: ""}"
             }
+        },
+        onDiagnostic = { message ->
+            viewModelScope.launch { _uiErrorBanner.value = message }
         }
     )
 
@@ -241,6 +263,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isPaused.value = false
         h264Encoder.setPaused(false)
         _activeTarget.value = target
+        encodedFramesDroppedBeforeAuth = 0L
+        videoSendFailureReported = false
         _activeLens.value = _settings.value.defaultCamera
         _telemetry.value = telemetryTracker.reset(_settings.value.resolution.label)
 

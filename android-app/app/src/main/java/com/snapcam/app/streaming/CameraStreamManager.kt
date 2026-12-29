@@ -9,6 +9,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.util.Range
 import android.view.Surface
 import com.snapcam.app.data.model.CameraLens
@@ -42,6 +43,8 @@ class CameraStreamManager(
     private var activeBitrateBps: Int = 6_000_000
     private var torchEnabled: Boolean = false
     private val isRunning = AtomicBoolean(false)
+    private var activeCameraId: String? = null
+    private var captureCompletedCount = 0L
 
     @Volatile
     var isTorchAvailable: Boolean = false
@@ -177,6 +180,7 @@ class CameraStreamManager(
             return
         }
 
+        activeCameraId = cameraId
         val chars = cameraManager.getCameraCharacteristics(cameraId)
         val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         isTorchAvailable = hasFlash
@@ -233,16 +237,21 @@ class CameraStreamManager(
                     }
                     captureSession = session
                     runCatching {
+                        val fpsRange = chooseSupportedFpsRange(activeFps)
+                        Log.i(
+                            TAG,
+                            "Capture session configured: camera=$activeCameraId outputs=${outputs.size} " +
+                                "encoder=${activeResolution.width}x${activeResolution.height} fpsRange=$fpsRange"
+                        )
                         val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                             outputs.forEach { addTarget(it) }
                             set(
                                 CaptureRequest.CONTROL_AF_MODE,
                                 CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
                             )
-                            set(
-                                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                                Range(activeFps, activeFps)
-                            )
+                            if (fpsRange != null) {
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                            }
                             set(
                                 CaptureRequest.FLASH_MODE,
                                 if (torchEnabled && isTorchAvailable) {
@@ -253,17 +262,62 @@ class CameraStreamManager(
                             )
                         }
                         previewRequestBuilder = builder
-                        session.setRepeatingRequest(builder.build(), null, handler)
+                        captureCompletedCount = 0L
+                        session.setRepeatingRequest(
+                            builder.build(),
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureCompleted(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    result: android.hardware.camera2.TotalCaptureResult
+                                ) {
+                                    captureCompletedCount++
+                                    if (captureCompletedCount == 1L || captureCompletedCount == 30L) {
+                                        Log.i(TAG, "Camera capture completed count=$captureCompletedCount")
+                                    }
+                                }
+
+                                override fun onCaptureFailed(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    failure: android.hardware.camera2.CaptureFailure
+                                ) {
+                                    Log.e(TAG, "Camera capture failed reason=${failure.reason}")
+                                    onCameraError("ضبط فریم دوربین ناموفق بود (کد ${failure.reason}).")
+                                }
+                            },
+                            handler
+                        )
                     }.onFailure {
                         onCameraError("شروع ارسال تصویر از دوربین ناموفق بود.")
                     }
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
+                    Log.e(TAG, "Capture session configure failed outputs=${outputs.size}")
                     onCameraError("تنظیم نشست دوربین برای این کیفیت پشتیبانی نمی‌شود.")
                 }
             },
             handler
         )
+    }
+    private fun chooseSupportedFpsRange(targetFps: Int): Range<Int>? {
+        val cameraId = activeCameraId ?: return null
+        val ranges = runCatching {
+            cameraManager.getCameraCharacteristics(cameraId)
+                .get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.toList()
+        }.getOrNull().orEmpty()
+        if (ranges.isEmpty()) return null
+        val chosen = ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
+            ?: ranges.filter { targetFps in it.lower..it.upper }
+                .minByOrNull { it.upper - it.lower }
+            ?: ranges.minByOrNull { kotlin.math.abs(it.upper - targetFps) }
+        Log.i(TAG, "Supported AE FPS ranges=$ranges chosen=$chosen target=$targetFps")
+        return chosen
+    }
+
+    private companion object {
+        const val TAG = "SnapCamCamera"
     }
 }

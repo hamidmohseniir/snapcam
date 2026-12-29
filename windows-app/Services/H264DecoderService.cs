@@ -57,6 +57,8 @@ public sealed class H264DecoderService : IDisposable
     public event EventHandler<string>? LogMessage;
     public int Width => _width;
     public int Height => _height;
+    public int ExpectedWidth { get; set; }
+    public int ExpectedHeight { get; set; }
 
     public static bool LooksLikeAnnexB(ReadOnlySpan<byte> data) =>
         data.Length >= 4 &&
@@ -81,6 +83,15 @@ public sealed class H264DecoderService : IDisposable
                     _height = spsH;
                     _typesSet = false;
                     LogMessage?.Invoke(this, $"رزولوشن استریم H.264 از SPS خوانده شد: {spsW}×{spsH}");
+                }
+                if ((_width <= 0 || _height <= 0) && ExpectedWidth > 0 && ExpectedHeight > 0)
+                {
+                    // Robust fallback: let Media Foundation parse SPS itself
+                    // using the negotiated hello/settings size as input type.
+                    _width = ExpectedWidth;
+                    _height = ExpectedHeight;
+                    _typesSet = false;
+                    LogMessage?.Invoke(this, $"SPS در فریم خوانده نشد؛ دیکودر با اندازه مورد انتظار {_width}×{_height} راه‌اندازی می‌شود.");
                 }
                 if (_width <= 0 || _height <= 0)
                 {
@@ -126,6 +137,7 @@ public sealed class H264DecoderService : IDisposable
         }
         _typesSet = false;
         _frameIndex = 0;
+        _lastError = null;
     }
 
     private void ReportError(string message)

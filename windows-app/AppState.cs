@@ -43,14 +43,27 @@ public sealed class AppState : IDisposable
         Signaling.LogMessage += (_, msg) => AddLog(msg);
         H264Decoder.LogMessage += (_, msg) => AddLog(msg);
 
+        H264Decoder.ExpectedWidth = Settings.Width;
+        H264Decoder.ExpectedHeight = Settings.Height;
         LanReceiver.ControlReceived += (_, envelope) =>
         {
             if (envelope.Type == ControlMessageTypes.Hello &&
-                envelope.Payload is { } payload &&
-                payload.TryGetProperty("deviceName", out var nameEl) &&
-                nameEl.GetString() is { Length: > 0 } deviceName)
+                envelope.Payload is { } payload)
             {
-                ConnectedDeviceName = deviceName;
+                if (payload.TryGetProperty("width", out var widthEl) && widthEl.TryGetInt32(out int helloWidth) &&
+                    payload.TryGetProperty("height", out var heightEl) && heightEl.TryGetInt32(out int helloHeight) &&
+                    helloWidth > 0 && helloHeight > 0)
+                {
+                    H264Decoder.ExpectedWidth = helloWidth;
+                    H264Decoder.ExpectedHeight = helloHeight;
+                }
+                string codec = payload.TryGetProperty("codec", out var codecEl) ? codecEl.GetString() ?? "?" : "?";
+                AddLog($"hello گوشی دریافت شد: codec={codec}، اندازه مورد انتظار {H264Decoder.ExpectedWidth}×{H264Decoder.ExpectedHeight}");
+                if (payload.TryGetProperty("deviceName", out var nameEl) &&
+                    nameEl.GetString() is { Length: > 0 } deviceName)
+                {
+                    ConnectedDeviceName = deviceName;
+                }
                 StatusChanged?.Invoke(this, EventArgs.Empty);
             }
             else if (envelope.Type == ControlMessageTypes.Ping)
@@ -62,6 +75,12 @@ public sealed class AppState : IDisposable
         LanReceiver.ConnectionStateChanged += (_, connected) =>
         {
             IsPhoneConnected = connected;
+            if (connected)
+            {
+                _framePacketsHandled = 0;
+                _decodedFramesPublished = 0;
+                _noDecodedFrameReported = false;
+            }
             ConnectedDeviceName = connected ? "دستگاه اندروید متصل" : "در انتظار گوشی";
             VirtualCam.SetStateFlags(connected, IsPaused);
             if (!connected) H264Decoder.Reset();
@@ -74,17 +93,42 @@ public sealed class AppState : IDisposable
     // Foundation); otherwise the raw BGRA32/RGB24 test path at the
     // configured resolution. Unknown payloads are dropped and logged once.
     private int _lastRejectedFrameSize = -1;
+    private long _framePacketsHandled;
+    private long _decodedFramesPublished;
+    private bool _noDecodedFrameReported;
 
     private void HandleFramePacket(ReadOnlyMemory<byte> packet)
     {
         if (IsPaused) return;
-        if (H264DecoderService.LooksLikeAnnexB(packet.Span))
+        _framePacketsHandled++;
+        bool annexB = H264DecoderService.LooksLikeAnnexB(packet.Span);
+        if (_framePacketsHandled == 1)
+        {
+            string head = Convert.ToHexString(packet.Span[..Math.Min(8, packet.Length)]);
+            AddLog($"اولین بسته فریم پردازش می‌شود: {(annexB ? "H.264 Annex-B" : "خام/ناشناخته")}، {packet.Length} بایت، شروع={head}");
+        }
+        if (annexB)
         {
             var frames = H264Decoder.Decode(packet);
             TransformPipeline.RecordEncodedInput(
                 packet.Length, frames.Count, H264Decoder.Width, H264Decoder.Height);
+            if (_framePacketsHandled == 1 || (_decodedFramesPublished == 0 && frames.Count > 0))
+            {
+                AddLog($"نتیجه دیکودر برای بسته #{_framePacketsHandled}: {frames.Count} فریم خروجی، اندازه دیکودر {H264Decoder.Width}×{H264Decoder.Height}");
+            }
+            if (_framePacketsHandled >= 90 && _decodedFramesPublished == 0 && frames.Count == 0 &&
+                !_noDecodedFrameReported)
+            {
+                _noDecodedFrameReported = true;
+                AddLog("هشدار: ۹۰ بسته H.264 رسید اما دیکودر هنوز هیچ فریمی خروجی نداده است.");
+            }
             foreach (var frame in frames)
+            {
+                _decodedFramesPublished++;
+                if (_decodedFramesPublished == 1)
+                    AddLog($"اولین فریم دیکودشده منتشر شد: {frame.Width}×{frame.Height}");
                 PublishBgraFrame(frame.Bgra, frame.Width, frame.Height);
+            }
             return;
         }
         HandleRawFrame(packet);

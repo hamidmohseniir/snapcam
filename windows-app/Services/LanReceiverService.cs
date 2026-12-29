@@ -24,6 +24,7 @@ public sealed class LanReceiverService : IDisposable
     private CancellationTokenSource? _cts;
     private readonly int _port;
     private bool _authenticated;
+    private long _framePacketsReceived;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public string PairingToken { get; private set; }
@@ -161,6 +162,7 @@ public sealed class LanReceiverService : IDisposable
                 if (!_authenticated)
                 {
                     _authenticated = true;
+                    _framePacketsReceived = 0;
                     ConnectionStateChanged?.Invoke(this, true);
                     await SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Auth });
                 }
@@ -172,6 +174,12 @@ public sealed class LanReceiverService : IDisposable
                 {
                     LogMessage?.Invoke(this, "فریم پیش از احراز هویت رد شد.");
                     break;
+                }
+                _framePacketsReceived++;
+                if (_framePacketsReceived == 1 || _framePacketsReceived == 30)
+                {
+                    string head = Convert.ToHexString(payload.AsSpan(0, Math.Min(8, payload.Length)));
+                    LogMessage?.Invoke(this, $"بسته فریم #{_framePacketsReceived} دریافت شد: type=0x02، {payload.Length} بایت، شروع={head}");
                 }
                 FramePacketReceived?.Invoke(this, payload);
             }

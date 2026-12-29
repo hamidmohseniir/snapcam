@@ -1,6 +1,7 @@
 package com.snapcam.app.network
 
 import android.os.Build
+import android.util.Log
 import com.snapcam.app.BuildConfig
 import com.snapcam.app.data.model.AppSettings
 import com.snapcam.app.data.model.ConnectionState
@@ -90,6 +91,9 @@ class SnapCamTcpClient(
 
     @Volatile
     private var lastPingSentMs: Long = 0L
+
+    @Volatile
+    private var videoPacketsSent = 0L
 
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -248,6 +252,8 @@ class SnapCamTcpClient(
         // Remove read timeout for long-running streaming session (keepalive handles health)
         newSocket.soTimeout = 15_000
         isAuthenticated = true
+        videoPacketsSent = 0L
+        Log.i("SnapCamTcp", "Authenticated to ${target.host}:${target.port}; ready for H.264 frames")
         _connectionState.value = ConnectionState.Connected(
             host = target.host,
             port = target.port,
@@ -372,9 +378,14 @@ class SnapCamTcpClient(
                 if (!isAuthenticated || userCancelled.get()) return false
                 PacketFraming.writePacket(out, PacketFraming.TYPE_VIDEO, annexBFrame)
             }
+            videoPacketsSent++
+            if (videoPacketsSent == 1L || videoPacketsSent == 30L) {
+                Log.i("SnapCamTcp", "Video packet #$videoPacketsSent sent bytes=${annexBFrame.size}")
+            }
             onVideoBytesSent(annexBFrame.size)
             true
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            Log.e("SnapCamTcp", "Video packet send failed bytes=${annexBFrame.size}", e)
             closeSocketQuietly()
             false
         }
