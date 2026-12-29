@@ -248,7 +248,12 @@ STDMETHODIMP SnapCamMfSource::QueryInterface(REFIID riid, void** ppv) {
         AddRef();
         return S_OK;
     }
-    if (riid == IID_IKsControl) {
+    // ksproxy.h declares IKsControl via MIDL_INTERFACE (uuid attribute) and
+    // only provides STATIC_IID_IKsControl; it does not declare an
+    // IID_IKsControl symbol (INITGUID does not create one). __uuidof reads
+    // the uuid from the interface declaration itself, so no external IID
+    // symbol or library definition is needed.
+    if (riid == __uuidof(IKsControl)) {
         *ppv = static_cast<IKsControl*>(this);
         AddRef();
         return S_OK;
