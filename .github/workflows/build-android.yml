@@ -30,19 +30,32 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Decode signing keystore
+        env:
+          SNAPCAM_KEYSTORE_BASE64: ${{ secrets.SNAPCAM_KEYSTORE_BASE64 }}
+        run: |
+          echo "$SNAPCAM_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/snapcam-release.p12"
+          test -s "$RUNNER_TEMP/snapcam-release.p12"
+
+      - name: Build signed release APK
+        env:
+          SNAPCAM_KEYSTORE_PATH: ${{ runner.temp }}/snapcam-release.p12
+          SNAPCAM_KEYSTORE_PASSWORD: ${{ secrets.SNAPCAM_KEYSTORE_PASSWORD }}
+          SNAPCAM_KEY_PASSWORD: ${{ secrets.SNAPCAM_KEYSTORE_PASSWORD }}
+          SNAPCAM_KEY_ALIAS: snapcam
+        run: gradle --no-daemon assembleRelease
 
       - name: Package APK and checksum
         run: |
+          VERSION=$(cat ../VERSION)
           mkdir -p dist
-          APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          cp "$APK_SRC" dist/snapcam-android-v1.0.0-debug.apk
-          (cd dist && sha256sum snapcam-android-v1.0.0-debug.apk > android-SHA256SUMS.txt)
-          cat dist/android-SHA256SUMS.txt
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_SRC" "dist/snapcam-android-v${VERSION}.apk"
+          (cd dist && sha256sum "snapcam-android-v${VERSION}.apk" > "snapcam-android-v${VERSION}-SHA256SUMS.txt")
+          cat "dist/snapcam-android-v${VERSION}-SHA256SUMS.txt"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snapcam-android-debug
+          name: snapcam-android-v1.0.1
           path: android-app/dist/*
