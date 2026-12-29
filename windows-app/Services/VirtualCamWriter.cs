@@ -79,7 +79,7 @@ public sealed class VirtualCamWriter : IDisposable
             TotalMemorySize,
             MemoryMappedFileAccess.ReadWrite);
         _accessor = _mmf.CreateViewAccessor(0, TotalMemorySize, MemoryMappedFileAccess.ReadWrite);
-        _frameEvent = new EventWaitHandle(false, EventResetMode.ManualReset, FrameReadyEventName) // manual-reset pulse: every consumer (OBS+Chrome+...) wakes, not just one;
+        _frameEvent = new EventWaitHandle(false, EventResetMode.ManualReset, FrameReadyEventName); // manual-reset pulse: every consumer (OBS+Chrome+...) wakes, not just one
 
         var header = new SharedHeader
         {
