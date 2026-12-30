@@ -40,7 +40,6 @@ public sealed class AppState : IDisposable
         Updater = new GitHubUpdaterService(Config);
 
         LanReceiver.LogMessage += (_, msg) => AddLog(msg);
-        LanReceiver.ListeningChanged += (_, _) => StatusChanged?.Invoke(this, EventArgs.Empty);
         UsbAdb.LogMessage += (_, msg) => AddLog(msg);
         Signaling.LogMessage += (_, msg) => AddLog(msg);
         H264Decoder.LogMessage += (_, msg) => AddLog(msg);

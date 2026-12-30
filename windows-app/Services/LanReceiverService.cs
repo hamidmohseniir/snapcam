@@ -40,7 +40,6 @@ public sealed class LanReceiverService : IDisposable
     public event EventHandler<ControlEnvelope>? ControlReceived;
     public event EventHandler<ReadOnlyMemory<byte>>? FramePacketReceived;
     public event EventHandler<bool>? ConnectionStateChanged;
-    public event EventHandler? ListeningChanged;
 
     public LanReceiverService(int port = 8443)
     {
@@ -74,64 +73,27 @@ public sealed class LanReceiverService : IDisposable
     public void Start()
     {
         if (IsListening) return;
-        _cts ??= new CancellationTokenSource();
-        if (TryStartListener()) return;
-        // ExclusiveAddressUse (no ReuseAddress: on Windows reuse lets
-        // another process bind the same port and intercept the phone
-        // stream) also fails while the previous run's accepted socket is
-        // still in TIME_WAIT. Giving up here left the QR on screen with
-        // nothing listening behind it -- scanning it produced no image
-        // and no visible error. Retry in the background until the port
-        // frees (TIME_WAIT is bounded) instead of dying silently.
-        LogMessage?.Invoke(this,
-            $"پورت {_port} هنوز آزاد نشده است؛ شنود شبکه محلی به‌صورت خودکار دوباره تلاش می‌شود.");
-        _ = RetryStartAsync(_cts.Token);
-    }
-
-    private bool TryStartListener()
-    {
-        var listener = new TcpListener(IPAddress.Any, _port);
-        listener.Server.ExclusiveAddressUse = true;
+        _cts = new CancellationTokenSource();
+        _listener = new TcpListener(IPAddress.Any, _port);
+        // Allow quick restart after close (TIME_WAIT) instead of failing
+        // with "only one usage of each socket address".
+        // No ReuseAddress: on Windows it lets another process bind the
+        // same port simultaneously and intercept the phone stream.
+        _listener.Server.ExclusiveAddressUse = true;
         try
         {
-            listener.Start();
+            _listener.Start();
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {
-            try { listener.Stop(); } catch { }
             IsListening = false;
-            return false;
+            LogMessage?.Invoke(this,
+                $"پورت {_port} در حال استفاده است؛ احتمالاً نمونه دیگری از SnapCam در حال اجراست. آن را ببندید و دوباره تلاش کنید.");
+            return;
         }
-        _listener = listener;
         IsListening = true;
         LogMessage?.Invoke(this, $"شنود شبکه محلی روی پورت {_port} آغاز شد.");
-        ListeningChanged?.Invoke(this, EventArgs.Empty);
-        _ = AcceptLoopAsync(_cts!.Token);
-        return true;
-    }
-
-    private async Task RetryStartAsync(CancellationToken ct)
-    {
-        // ~2 minutes of retries covers TIME_WAIT; after that the port is
-        // genuinely held by another process and the log says so.
-        for (int attempt = 0; attempt < 60 && !ct.IsCancellationRequested; attempt++)
-        {
-            try { await Task.Delay(2000, ct); }
-            catch (OperationCanceledException) { return; }
-            if (IsListening) return;
-            try
-            {
-                if (TryStartListener()) return;
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke(this, $"خطا در راه‌اندازی شنود LAN: {ex.Message}");
-                return;
-            }
-        }
-        if (!IsListening && !ct.IsCancellationRequested)
-            LogMessage?.Invoke(this,
-                $"پورت {_port} همچنان در حال استفاده است؛ احتمالاً نمونه دیگری از SnapCam در حال اجراست. آن را ببندید و برنامه را دوباره اجرا کنید.");
+        _ = AcceptLoopAsync(_cts.Token);
     }
 
     public async Task SendControlAsync(ControlEnvelope envelope, CancellationToken ct = default)
