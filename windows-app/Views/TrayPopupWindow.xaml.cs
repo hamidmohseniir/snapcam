@@ -19,7 +19,7 @@ public partial class TrayPopupWindow : Window
         InitializeComponent();
 
         Deactivated += (_, _) => Hide();
-        _state.StatusChanged += (_, _) => Dispatcher.BeginInvoke(Refresh);
+        _state.StatusChanged += (_, _) => Dispatcher.Invoke(Refresh);
         Refresh();
     }
 

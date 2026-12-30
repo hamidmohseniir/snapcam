@@ -87,7 +87,7 @@
                                 <Button DockPanel.Dock="Left" Style="{StaticResource OutlineButton}" Padding="6,4" Margin="8,0,0,0" Click="CopyAddress_Click" ToolTip="کپی آدرس">
                                     <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconCopy}" Stroke="{StaticResource TextSecondaryBrush}" Width="15" Height="15" />
                                 </Button>
-                                <TextBlock x:Name="LocalAddressText" Text="—" FlowDirection="LeftToRight"
+                                <TextBlock x:Name="LocalAddressText" Text="192.168.1.24:8443" FlowDirection="LeftToRight"
                                            FontFamily="{StaticResource MonoFont}" FontSize="12.5" FontWeight="SemiBold"
                                            Foreground="{StaticResource EmeraldDeepBrush}" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,0,0" />
                             </DockPanel>
@@ -114,7 +114,7 @@
                                     <Border DockPanel.Dock="Left" Background="#FFFFFF" BorderBrush="{StaticResource EmeraldBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8,3" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Style="{StaticResource IconsaxOutlinePath}" Data="{StaticResource IconBattery}" Stroke="{StaticResource EmeraldPrimaryBrush}" Width="14" Height="14" Margin="0,0,4,0" />
-                                            <TextBlock x:Name="BatteryText" Text="—" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" />
+                                            <TextBlock x:Name="BatteryText" Text="۸۴٪" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" />
                                         </StackPanel>
                                     </Border>
                                     <StackPanel VerticalAlignment="Center">
@@ -144,15 +144,15 @@
                                     <DockPanel Margin="0,0,0,8">
                                         <TextBlock Text="کیفیت سیگنال" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
                                         <TextBlock FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Left">
-                                            <Run Text="نامشخص" />
-                                            
+                                            <Run Text="عالی " />
+                                            <Run Text="(5 GHz)" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" />
                                         </TextBlock>
                                     </DockPanel>
                                     <DockPanel>
                                         <TextBlock Text="برنامهٔ مصرف‌کننده" FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" />
                                         <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource EmeraldDeepBrush}" HorizontalAlignment="Left">
-                                            <Run Text="نامشخص" />
-                                            
+                                            <Run Text="در حال استفاده در " />
+                                            <Run Text="Chrome" FlowDirection="LeftToRight" />
                                         </TextBlock>
                                     </DockPanel>
                                 </StackPanel>

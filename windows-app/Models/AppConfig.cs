@@ -9,6 +9,6 @@ public sealed class AppConfig
     public string SignalingWorkerUrl { get; set; } = "wss://snapcam-signaling.YOUR_SUBDOMAIN.workers.dev";
     public int DefaultPort { get; set; } = 8443;
     public string VirtualCameraName { get; set; } = "SnapCam Camera";
-    public string CurrentVersion { get; set; } = "1.0.5";
+    public string CurrentVersion { get; set; } = "1.0.6";
     public bool CheckUpdatesOnStartup { get; set; } = true;
 }

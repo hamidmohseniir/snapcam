@@ -59,14 +59,14 @@ HRESULT CreateNv12MediaType(uint32_t width, uint32_t height, IMFMediaType** outT
     return S_OK;
 }
 
-// DACL granting SYSTEM/Local Service full and Authenticated Users read/write so
+// DACL granting SYSTEM, Local Service and Authenticated Users full access so
 // the user-session SnapCam app can write frames into the Global mapping this
 // DLL (running as Local Service in Frame Server) creates.
 bool BuildSecurityAttributes(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& sd) {
     sd = nullptr;
     // D: DACL, A=allow, GA=generic all; SY=SYSTEM, LS=Local Service, AU=Authenticated Users
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GRGW;;;AU)",
+            L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;AU)",
             SDDL_REVISION_1, &sd, nullptr)) {
         return false;
     }
@@ -98,7 +98,7 @@ SnapCamMfActivate::SnapCamMfActivate() {
 }
 
 SnapCamMfActivate::~SnapCamMfActivate() {
-    if (m_source) { m_source->Shutdown(); m_source->Release(); m_source = nullptr; }
+    ShutdownObject();
     SafeRelease(m_attributes);
     g_dllRefCount.fetch_sub(1);
 }
@@ -172,12 +172,6 @@ STDMETHODIMP SnapCamMfActivate::ActivateObject(REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
     *ppv = nullptr;
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_source && m_source->IsShutdown()) {
-        // Frame Server may Shutdown the source directly; never hand the
-        // dead object out again (every call would return MF_E_SHUTDOWN).
-        m_source->Release();
-        m_source = nullptr;
-    }
     if (!m_source) {
         auto* source = new (std::nothrow) SnapCamMfSource();
         if (!source) return E_OUTOFMEMORY;
@@ -188,18 +182,27 @@ STDMETHODIMP SnapCamMfActivate::ActivateObject(REFIID riid, void** ppv) {
         }
         m_source = source;
     }
-    // Frame Server contract: attributes set on the Activate (symbolic
-    // link, virtual-camera attributes) must be copied into the source's
-    // own store when they are separate objects.
-    if (m_attributes) m_source->SetSourceAttributes(m_attributes);
     return m_source->QueryInterface(riid, ppv);
 }
 
-// Frame Server Custom Media Source contract: ShutdownObject and
-// DetachObject MUST return E_NOTIMPL. Returning S_OK and shutting the
-// cached source down here made later pipeline calls fail MF_E_SHUTDOWN.
-STDMETHODIMP SnapCamMfActivate::ShutdownObject() { return E_NOTIMPL; }
-STDMETHODIMP SnapCamMfActivate::DetachObject() { return E_NOTIMPL; }
+STDMETHODIMP SnapCamMfActivate::ShutdownObject() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_source) {
+        m_source->Shutdown();
+        m_source->Release();
+        m_source = nullptr;
+    }
+    return S_OK;
+}
+
+STDMETHODIMP SnapCamMfActivate::DetachObject() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_source) {
+        m_source->Release();
+        m_source = nullptr;
+    }
+    return S_OK;
+}
 
 // ------------------------------------------------------------------ Source
 
@@ -211,7 +214,6 @@ SnapCamMfSource::SnapCamMfSource() {
 
 SnapCamMfSource::~SnapCamMfSource() {
     Shutdown();
-    SafeRelease(m_sourceAttributes);
     SafeRelease(m_eventQueue);
     g_dllRefCount.fetch_sub(1);
 }
@@ -219,11 +221,6 @@ SnapCamMfSource::~SnapCamMfSource() {
 HRESULT SnapCamMfSource::Initialize() {
     HRESULT hr = MFCreateEventQueue(&m_eventQueue);
     if (FAILED(hr)) return hr;
-    hr = MFCreateAttributes(&m_sourceAttributes, 4);
-    if (FAILED(hr)) return hr;
-    m_sourceAttributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
-                                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-    m_sourceAttributes->SetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, L"SnapCam Camera");
     m_stream = new (std::nothrow) SnapCamMfStream(this);
     if (!m_stream) return E_OUTOFMEMORY;
     hr = m_stream->Initialize();
@@ -234,9 +231,11 @@ HRESULT SnapCamMfSource::Initialize() {
     return hr;
 }
 
-HRESULT SnapCamMfSource::SetSourceAttributes(IMFAttributes* attrs) {
-    if (!attrs || !m_sourceAttributes) return E_POINTER;
-    return attrs->CopyAllItems(m_sourceAttributes);
+LONGLONG SnapCamMfSource::Elapsed100ns() const {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    if (m_qpcFreq.QuadPart == 0) return 0;
+    return (now.QuadPart - m_startQpc.QuadPart) * 10000000LL / m_qpcFreq.QuadPart;
 }
 
 STDMETHODIMP SnapCamMfSource::QueryInterface(REFIID riid, void** ppv) {
@@ -245,21 +244,6 @@ STDMETHODIMP SnapCamMfSource::QueryInterface(REFIID riid, void** ppv) {
     if (riid == IID_IUnknown || riid == IID_IMFMediaEventGenerator ||
         riid == IID_IMFMediaSource || riid == IID_IMFMediaSourceEx) {
         *ppv = static_cast<IMFMediaSourceEx*>(this);
-        AddRef();
-        return S_OK;
-    }
-    // ksproxy.h declares IKsControl via MIDL_INTERFACE (uuid attribute) and
-    // only provides STATIC_IID_IKsControl; it does not declare an
-    // IID_IKsControl symbol (INITGUID does not create one). __uuidof reads
-    // the uuid from the interface declaration itself, so no external IID
-    // symbol or library definition is needed.
-    if (riid == __uuidof(IKsControl)) {
-        *ppv = static_cast<IKsControl*>(this);
-        AddRef();
-        return S_OK;
-    }
-    if (riid == IID_IMFGetService) {
-        *ppv = static_cast<IMFGetService*>(this);
         AddRef();
         return S_OK;
     }
@@ -319,34 +303,21 @@ STDMETHODIMP SnapCamMfSource::CreatePresentationDescriptor(
     return S_OK;
 }
 
-STDMETHODIMP SnapCamMfSource::Start(IMFPresentationDescriptor* pPresentationDescriptor,
+STDMETHODIMP SnapCamMfSource::Start(IMFPresentationDescriptor* /*pPresentationDescriptor*/,
                                     const GUID* pguidTimeFormat,
                                     const PROPVARIANT* pvarStartPosition) {
     if (m_shutdown.load() || !m_stream) return MF_E_SHUTDOWN;
-    if (!pPresentationDescriptor) return E_POINTER;
     if (pguidTimeFormat && *pguidTimeFormat != GUID_NULL) return MF_E_UNSUPPORTED_TIME_FORMAT;
-    BOOL selected = FALSE;
-    IMFStreamDescriptor* sd = nullptr;
-    HRESULT hr = pPresentationDescriptor->GetStreamDescriptorByIndex(0, &selected, &sd);
-    if (FAILED(hr)) return hr;
-    SafeRelease(sd);
-    if (!selected) return MF_E_INVALIDREQUEST;
-    hr = m_stream->StartStream();
+    QueryPerformanceCounter(&m_startQpc);
+    HRESULT hr = m_stream->StartStream();
     if (FAILED(hr)) return hr;
     m_running.store(true);
     PROPVARIANT var{};
     PropVariantInit(&var);
-    // Live capture timestamps are QPC-based system time (Frame Server
-    // contract); VT_EMPTY start means "now", not zero.
-    if (pvarStartPosition && pvarStartPosition->vt == VT_I8) var = *pvarStartPosition;
-    else { var.vt = VT_I8; var.hVal.QuadPart = MFGetSystemTime(); }
+    if (pvarStartPosition) var = *pvarStartPosition;
+    else { var.vt = VT_I8; var.hVal.QuadPart = 0; }
     hr = QueueEvent(MESourceStarted, GUID_NULL, S_OK, &var);
     if (SUCCEEDED(hr)) {
-        // MENewStream only the first time; later Starts are MEUpdatedStream.
-        m_eventQueue->QueueEventParamUnk(
-            m_streamAnnounced ? MEUpdatedStream : MENewStream, GUID_NULL, S_OK,
-            static_cast<IMFMediaStream2*>(m_stream));
-        m_streamAnnounced = true;
         m_stream->QueueEvent(MEStreamStarted, GUID_NULL, S_OK, &var);
     }
     return hr;
@@ -364,9 +335,9 @@ STDMETHODIMP SnapCamMfSource::Stop() {
 
 STDMETHODIMP SnapCamMfSource::Pause() {
     if (m_shutdown.load()) return MF_E_SHUTDOWN;
-    // Frame Server custom media source contract: Pause is not a valid
-    // transition for a live capture source.
-    return MF_E_INVALID_STATE_TRANSITION;
+    // Live source: keep delivering frames; report paused state only.
+    if (m_stream) m_stream->QueueEvent(MEStreamPaused, GUID_NULL, S_OK, nullptr);
+    return QueueEvent(MESourcePaused, GUID_NULL, S_OK, nullptr);
 }
 
 STDMETHODIMP SnapCamMfSource::Shutdown() {
@@ -388,9 +359,14 @@ STDMETHODIMP SnapCamMfSource::SetD3DManager(IUnknown* /*pManager*/) {
 STDMETHODIMP SnapCamMfSource::GetSourceAttributes(IMFAttributes** ppAttributes) {
     if (!ppAttributes) return E_POINTER;
     *ppAttributes = nullptr;
-    if (m_shutdown.load() || !m_sourceAttributes) return MF_E_SHUTDOWN;
-    m_sourceAttributes->AddRef();
-    *ppAttributes = m_sourceAttributes;
+    if (m_shutdown.load()) return MF_E_SHUTDOWN;
+    IMFAttributes* attributes = nullptr;
+    HRESULT hr = MFCreateAttributes(&attributes, 2);
+    if (FAILED(hr)) return hr;
+    attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+    attributes->SetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, L"SnapCam Camera");
+    *ppAttributes = attributes;
     return S_OK;
 }
 
@@ -404,39 +380,14 @@ STDMETHODIMP SnapCamMfSource::GetStreamAttributes(DWORD dwStreamIdentifier,
                                                   reinterpret_cast<void**>(ppAttributes));
 }
 
-STDMETHODIMP SnapCamMfSource::KsProperty(PKSPROPERTY, ULONG, LPVOID, ULONG,
-                                         ULONG* pulBytesReturned) {
-    if (pulBytesReturned) *pulBytesReturned = 0;
-    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
-}
-
-STDMETHODIMP SnapCamMfSource::KsMethod(PKSMETHOD, ULONG, LPVOID, ULONG,
-                                       ULONG* pulBytesReturned) {
-    if (pulBytesReturned) *pulBytesReturned = 0;
-    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
-}
-
-STDMETHODIMP SnapCamMfSource::KsEvent(PKSEVENT, ULONG, LPVOID, ULONG,
-                                      ULONG* pulBytesReturned) {
-    if (pulBytesReturned) *pulBytesReturned = 0;
-    return HRESULT_FROM_WIN32(ERROR_SET_NOT_FOUND);
-}
-
-STDMETHODIMP SnapCamMfSource::GetService(REFGUID, REFIID, LPVOID* ppvObject) {
-    if (ppvObject) *ppvObject = nullptr;
-    return MF_E_UNSUPPORTED_SERVICE;
-}
-
 // ------------------------------------------------------------------ Stream
 
 SnapCamMfStream::SnapCamMfStream(SnapCamMfSource* source) : m_source(source) {
     g_dllRefCount.fetch_add(1);
-    if (m_source) m_source->AddRef();
 }
 
 SnapCamMfStream::~SnapCamMfStream() {
     ShutdownStream();
-    if (m_source) { m_source->Release(); m_source = nullptr; }
     SafeRelease(m_descriptor);
     SafeRelease(m_eventQueue);
     CloseSharedMemory();
@@ -567,8 +518,7 @@ HRESULT SnapCamMfStream::StartStream() {
     }
     m_state.store(MF_STREAM_STATE_RUNNING);
     if (!m_worker.joinable()) {
-        AddRef(); // worker holds a reference until it exits
-        m_worker = std::thread([this] { WorkerLoop(); Release(); });
+        m_worker = std::thread(&SnapCamMfStream::WorkerLoop, this);
     }
     return S_OK;
 }
@@ -664,7 +614,7 @@ HRESULT SnapCamMfStream::DeliverSample(IUnknown* token) {
         SafeRelease(sample);
         return hr;
     }
-    sample->SetSampleTime(MFGetSystemTime()); // QPC-based, per Frame Server contract
+    sample->SetSampleTime(m_source ? m_source->Elapsed100ns() : 0);
     sample->SetSampleDuration(kFrameDuration100ns);
     if (token) sample->SetUnknown(MFSampleExtension_Token, token);
     hr = m_eventQueue ? m_eventQueue->QueueEventParamUnk(MEMediaSample, GUID_NULL, S_OK, sample)
@@ -695,18 +645,6 @@ bool SnapCamMfStream::EnsureSharedMemory() {
     if (m_mmfHandle) {
         m_mmfView = static_cast<uint8_t*>(
             MapViewOfFile(m_mmfHandle, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0));
-        if (m_mmfView) {
-            // A pre-existing smaller section with our name (squatting or
-            // an old build) must never be read past its real size.
-            MEMORY_BASIC_INFORMATION mbi{};
-            if (!VirtualQuery(m_mmfView, &mbi, sizeof(mbi)) ||
-                mbi.RegionSize < snapcam::kTotalSharedMemorySize) {
-                UnmapViewOfFile(m_mmfView);
-                m_mmfView = nullptr;
-                CloseHandle(m_mmfHandle);
-                m_mmfHandle = nullptr;
-            }
-        }
         if (!m_mmfView) {
             // Read-only fallback (Local mapping created by the app).
             m_mmfView = static_cast<uint8_t*>(
@@ -781,24 +719,10 @@ void SnapCamMfStream::FillNv12(BYTE* dest, uint32_t width, uint32_t height) {
         hdr.activeSlot < hdr.slotCount &&
         hdr.width > 0 && hdr.width <= snapcam::kMaxWidth &&
         hdr.height > 0 && hdr.height <= snapcam::kMaxHeight &&
-        hdr.pixelFormat >= 1 && hdr.pixelFormat <= 3 &&
-        hdr.stride >= (hdr.pixelFormat == 2 ? hdr.width * 4
-                       : hdr.pixelFormat == 1 ? hdr.width * 3 : hdr.width) &&
-        hdr.stride <= hdr.width * 4 &&
+        hdr.stride > 0 && hdr.stride <= hdr.width * 4 &&
         (hdr.flags & snapcam::kFlagConnected) != 0 &&
         (hdr.flags & snapcam::kFlagPaused) == 0 &&
-        hdr.dataSize > 0 && hdr.dataSize <= hdr.slotSize &&
-        // Stale-frame guard: writer stamps UtcNow ticks (100ns); a
-        // crashed/killed app must not freeze the last frame forever.
-        hdr.timestamp100ns > 0 &&
-        [] (int64_t ts) {
-            FILETIME ft{}; GetSystemTimeAsFileTime(&ft);
-            int64_t now = (static_cast<int64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
-            // FILETIME epoch 1601 vs .NET ticks epoch year 1: diff below.
-            const int64_t kEpochDiff = 504911232000000000LL;
-            int64_t age = (now + kEpochDiff) - ts;
-            return age > -10000000LL && age < 20000000LL; // <2s old
-        }(hdr.timestamp100ns);
+        hdr.dataSize > 0 && hdr.dataSize <= hdr.slotSize;
     if (!valid) {
         FillPlaceholder(dest, width, height);
         return;
@@ -870,9 +794,6 @@ void SnapCamMfStream::FillNv12(BYTE* dest, uint32_t width, uint32_t height) {
 }
 
 // ------------------------------------------------------------ Class factory
-
-SnapCamMfClassFactory::SnapCamMfClassFactory() { g_dllRefCount.fetch_add(1); }
-SnapCamMfClassFactory::~SnapCamMfClassFactory() { g_dllRefCount.fetch_sub(1); }
 
 STDMETHODIMP SnapCamMfClassFactory::QueryInterface(REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;

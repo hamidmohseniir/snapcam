@@ -28,7 +28,7 @@ if(MSVC)
         /utf-8
     )
     set_property(TARGET SnapCamVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
     )
 endif()
 

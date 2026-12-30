@@ -26,7 +26,7 @@ target_compile_definitions(SnapCamMfVirtualCam PRIVATE
 if(MSVC)
     target_compile_options(SnapCamMfVirtualCam PRIVATE /W4 /permissive- /EHsc /utf-8)
     set_property(TARGET SnapCamMfVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
 target_link_libraries(SnapCamMfVirtualCam PRIVATE
@@ -36,7 +36,6 @@ target_link_libraries(SnapCamMfVirtualCam PRIVATE
     mfreadwrite
     ole32
     oleaut32
-    strmiids
     uuid
     advapi32
     shlwapi

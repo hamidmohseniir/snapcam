@@ -19,7 +19,7 @@ public partial class MainPairingView : System.Windows.Controls.UserControl
         _state = state;
         InitializeComponent();
         RefreshQr();
-        _state.StatusChanged += (_, _) => Dispatcher.BeginInvoke(RefreshMetrics);
+        _state.StatusChanged += (_, _) => Dispatcher.Invoke(RefreshMetrics);
         _state.PreviewFrameReady += (_, frame) =>
         {
             // Coalesce: never queue more than one preview frame on the UI

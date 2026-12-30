@@ -5,9 +5,6 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfobjects.h>
-#include <ks.h>
-#include <ksmedia.h>
-#include <ksproxy.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -81,7 +78,7 @@ private:
     std::mutex m_mutex;
 };
 
-class SnapCamMfSource final : public IMFMediaSourceEx, public IKsControl, public IMFGetService {
+class SnapCamMfSource final : public IMFMediaSourceEx {
 public:
     SnapCamMfSource();
     ~SnapCamMfSource();
@@ -115,28 +112,12 @@ public:
     // Note: IMFMediaSourceEx has no SetStreamState; stream state is set
     // through IMFMediaStream2::SetStreamState on the stream object.
 
-    // IKsControl (required by Frame Server custom media source contract)
-    STDMETHODIMP KsProperty(PKSPROPERTY pProperty, ULONG ulPropertyLength,
-                            LPVOID pvPropertyData, ULONG ulDataLength,
-                            ULONG* pulBytesReturned) override;
-    STDMETHODIMP KsMethod(PKSMETHOD pMethod, ULONG ulMethodLength,
-                          LPVOID pvMethodData, ULONG ulDataLength,
-                          ULONG* pulBytesReturned) override;
-    STDMETHODIMP KsEvent(PKSEVENT pEvent, ULONG ulEventLength,
-                         LPVOID pvEventData, ULONG ulDataLength,
-                         ULONG* pulBytesReturned) override;
-
-    // IMFGetService (required by Frame Server custom media source contract)
-    STDMETHODIMP GetService(REFGUID guidService, REFIID riid, LPVOID* ppvObject) override;
-
     bool IsShutdown() const { return m_shutdown.load(); }
-    HRESULT SetSourceAttributes(IMFAttributes* attrs);
+    LONGLONG Elapsed100ns() const;
 
 private:
     std::atomic<ULONG> m_refCount{1};
     IMFMediaEventQueue* m_eventQueue{nullptr};
-    IMFAttributes* m_sourceAttributes{nullptr};
-    bool m_streamAnnounced{false};
     SnapCamMfStream* m_stream{nullptr};
     std::atomic<bool> m_shutdown{false};
     std::atomic<bool> m_running{false};
@@ -184,7 +165,7 @@ private:
     void FillPlaceholder(BYTE* dest, uint32_t width, uint32_t height);
 
     std::atomic<ULONG> m_refCount{1};
-    SnapCamMfSource* m_source{nullptr}; // AddRef'ed: stream may outlive source refs held by Frame Server
+    SnapCamMfSource* m_source{nullptr}; // not AddRef'ed; source owns stream
     IMFMediaEventQueue* m_eventQueue{nullptr};
     IMFStreamDescriptor* m_descriptor{nullptr};
     std::atomic<MF_STREAM_STATE> m_state{MF_STREAM_STATE_STOPPED};
@@ -204,8 +185,6 @@ private:
 
 class SnapCamMfClassFactory final : public IClassFactory {
 public:
-    SnapCamMfClassFactory();
-    ~SnapCamMfClassFactory();
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override;
     STDMETHODIMP_(ULONG) AddRef() override;
     STDMETHODIMP_(ULONG) Release() override;

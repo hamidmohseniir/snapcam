@@ -26,7 +26,7 @@ public partial class MainWindow : Window
         ViewHost.Content = _pairingView;
         SidebarCameraName.Text = state.Settings.VirtualCameraName;
 
-        _state.StatusChanged += (_, _) => Dispatcher.BeginInvoke(UpdateHeaderStatus);
+        _state.StatusChanged += (_, _) => Dispatcher.Invoke(UpdateHeaderStatus);
         UpdateHeaderStatus();
     }
 

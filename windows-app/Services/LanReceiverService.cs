@@ -77,9 +77,7 @@ public sealed class LanReceiverService : IDisposable
         _listener = new TcpListener(IPAddress.Any, _port);
         // Allow quick restart after close (TIME_WAIT) instead of failing
         // with "only one usage of each socket address".
-        // No ReuseAddress: on Windows it lets another process bind the
-        // same port simultaneously and intercept the phone stream.
-        _listener.Server.ExclusiveAddressUse = true;
+        _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         try
         {
             _listener.Start();
@@ -266,18 +264,7 @@ public sealed class LanReceiverService : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
-                if (!_authenticated)
-                {
-                    // An idle unauthenticated client must not block the
-                    // single accept loop (and the real phone) forever.
-                    if (++tick >= 5)
-                    {
-                        LogMessage?.Invoke(this, "اتصال بدون احراز هویت به دلیل مهلت بسته شد.");
-                        DisconnectClient();
-                        break;
-                    }
-                    continue;
-                }
+                if (!_authenticated) continue;
                 if (++tick % 2 == 0)
                 {
                     try { await SendControlAsync(new ControlEnvelope { Type = ControlMessageTypes.Ping }, ct); }

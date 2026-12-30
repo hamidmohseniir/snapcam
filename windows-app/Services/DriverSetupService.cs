@@ -81,11 +81,7 @@ public sealed class DriverSetupService
     {
         try
         {
-            // HKLM explicitly: Frame Server (Local Service) cannot see an
-            // HKCU registration, but the merged ClassesRoot view would
-            // happily report one as healthy.
-            using var key = Registry.LocalMachine.OpenSubKey(
-                $@"SOFTWARE\Classes\CLSID\{MfVirtualCamClsid}\InprocServer32");
+            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{MfVirtualCamClsid}\InprocServer32");
             string? path = key?.GetValue(null) as string;
             return string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
         }
@@ -122,13 +118,10 @@ public sealed class DriverSetupService
         {
             string? va = FileVersionInfo.GetVersionInfo(a).FileVersion;
             string? vb = FileVersionInfo.GetVersionInfo(b).FileVersion;
-            // Fail closed: native DLLs now carry VERSIONINFO 1.0.3.0, so a
-            // missing version means a stale pre-versioning DLL in ProgramData
-            // that must be repaired, not silently trusted forever.
-            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return false;
+            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return true;
             return string.Equals(va.Trim(), vb.Trim(), StringComparison.OrdinalIgnoreCase);
         }
-        catch { return false; }
+        catch { return true; }
     }
 
     /// <summary>True only when the MF CLSID points at the ProgramData copy
@@ -165,41 +158,50 @@ public sealed class DriverSetupService
         bool hasMf = File.Exists(mfBundled);
         string mfDir = Path.GetDirectoryName(mfInstalled)!;
         string stamp = Guid.NewGuid().ToString("N");
+        string batPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.bat");
         string logPath = Path.Combine(Path.GetTempPath(), $"snapcam-repair-{stamp}.log");
 
         try
         {
-            // One UAC prompt, independent steps, each logging
-            // STEP|name|errorlevel. The script travels as an encoded
-            // command, NOT a .bat in %TEMP%: a temp script can be swapped
-            // by a non-elevated process between write and UAC approval
-            // (TOCTOU across the elevation boundary), and %VAR% in paths
-            // expands inside batch. Paths are single-quoted PS literals.
-            static string Q(string v) => "'" + v.Replace("'", "''") + "'";
-            var ps = new StringBuilder();
-            ps.AppendLine("$ErrorActionPreference='Continue'");
-            ps.AppendLine($"& regsvr32 /s {Q(dllPath)}");
-            ps.AppendLine($"\"STEP|DirectShow|$LASTEXITCODE\" | Out-File -Append -Encoding ascii {Q(logPath)}");
+            // One UAC prompt, but independent steps (no && chain): a locked
+            // MF DLL or one failing step must not silently skip the rest.
+            // Each step logs STEP|name|errorlevel so the UI can show exactly
+            // which step failed. Copy falls back to renaming the locked
+            // installed DLL aside, then copying fresh.
+            var bat = new StringBuilder();
+            bat.AppendLine("@echo off");
+            bat.AppendLine($"regsvr32 /s \"{dllPath}\"");
+            bat.AppendLine($"echo STEP^|DirectShow^|%errorlevel%>>\"{logPath}\"");
             if (hasMf)
             {
-                ps.AppendLine($"New-Item -ItemType Directory -Force -Path {Q(mfDir)} | Out-Null");
-                ps.AppendLine($"Copy-Item -Force {Q(mfBundled)} {Q(mfInstalled)} -ErrorAction SilentlyContinue");
-                ps.AppendLine("if (-not $?) {");
-                ps.AppendLine($"  Rename-Item -Force {Q(mfInstalled)} {Q("SnapCamMfVirtualCam.dll.old-" + stamp)} -ErrorAction SilentlyContinue");
-                ps.AppendLine($"  Copy-Item -Force {Q(mfBundled)} {Q(mfInstalled)} -ErrorAction SilentlyContinue");
-                ps.AppendLine("}");
-                ps.AppendLine($"\"STEP|MfCopy|$(if ($?) {{0}} else {{1}})\" | Out-File -Append -Encoding ascii {Q(logPath)}");
-                ps.AppendLine($"& regsvr32 /s {Q(mfInstalled)}");
-                ps.AppendLine($"\"STEP|MfRegister|$LASTEXITCODE\" | Out-File -Append -Encoding ascii {Q(logPath)}");
-                // NOTE: no DeviceClasses keys are pre-written. CustomCaptureSourceClsid
-                // guessing left phantom entries Frame Server never reads; the
-                // documented MFCreateVirtualCamera path needs none.
+                bat.AppendLine($"if not exist \"{mfDir}\" mkdir \"{mfDir}\"");
+                bat.AppendLine($"echo STEP^|MfMkdir^|%errorlevel%>>\"{logPath}\"");
+                bat.AppendLine($"copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
+                bat.AppendLine("if errorlevel 1 (");
+                bat.AppendLine($"  ren \"{mfInstalled}\" \"SnapCamMfVirtualCam.dll.old-{stamp}\" >nul 2>&1");
+                bat.AppendLine($"  copy /Y \"{mfBundled}\" \"{mfInstalled}\" >nul 2>&1");
+                bat.AppendLine(")");
+                bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
+                bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
+                bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
+                // Windows 10 Frame Server path: device-interface parameters
+                // pointing at our IMFActivate CLSID (CustomCaptureSourceClsid).
+                // Non-fatal step; runtime SwDeviceCreate creates the device.
+                foreach (string ifaceGuid in new[]
+                    { "{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", "{E5323777-F976-4F5B-9B55-B94699C46E44}" })
+                {
+                    string devParams = $@"HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{ifaceGuid}\##?#ROOT#MEDIA#SnapCamCamera#{ifaceGuid}\#\Device Parameters";
+                    bat.AppendLine($"reg add \"{devParams}\" /v FriendlyName /t REG_SZ /d \"SnapCam Camera\" /f >nul 2>&1");
+                    bat.AppendLine($"reg add \"{devParams}\" /v CustomCaptureSourceClsid /t REG_SZ /d \"{MfVirtualCamClsid}\" /f >nul 2>&1");
+                }
+                bat.AppendLine($"echo STEP^|MfDeviceInterface^|%errorlevel%>>\"{logPath}\"");
             }
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(ps.ToString()));
+            await File.WriteAllTextAsync(batPath, bat.ToString(), ct);
+
             using var proc = Process.Start(new ProcessStartInfo
             {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encoded}",
+                FileName = "cmd.exe",
+                Arguments = $"/c \"{batPath}\"",
                 Verb = "runas",
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
@@ -226,12 +228,12 @@ public sealed class DriverSetupService
             {
                 report.Add(StepFa("MfCopy", "کپی DLL مدیافاندیشن به ProgramData"));
                 report.Add(StepFa("MfRegister", "ثبت Media Foundation"));
-                
+                report.Add(StepFa("MfDeviceInterface", "رابط دستگاه Windows Camera"));
             }
             string stepsText = string.Join("؛ ", report);
 
             bool dsOk = IsVirtualCamRegistered();
-            bool mfOk = hasMf && IsMfVirtualCamRegistered();
+            bool mfOk = !hasMf || IsMfVirtualCamRegistered();
             if (dsOk && mfOk)
                 return (true, $"تعمیر درایور انجام شد ({stepsText}).");
             return (false,
@@ -243,6 +245,7 @@ public sealed class DriverSetupService
         }
         finally
         {
+            try { File.Delete(batPath); } catch { }
             try { File.Delete(logPath); } catch { }
         }
     }
