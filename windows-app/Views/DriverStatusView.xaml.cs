@@ -55,7 +55,7 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
         SummaryText.Text = "در حال تعمیر درایورها...";
         var (ok, msg) = await _state.DriverSetup.RegisterVirtualCamElevatedAsync();
         _state.AddLog(msg);
-        if (ok) await _state.RestartMfVirtualCamera();
+        if (ok) _state.RestartMfVirtualCamera();
         await RefreshAsync();
         SummaryText.Text = msg;
     }

@@ -11,25 +11,16 @@ namespace SnapCam.Windows.Services;
 public sealed class MfVirtualCameraHost : IDisposable
 {
     public event EventHandler<string>? LogMessage;
-    private volatile bool _isStarted;
-    public bool IsStarted { get => _isStarted; private set => _isStarted = value; }
+    public bool IsStarted { get; private set; }
     public string? LastError { get; private set; }
 
     private IntPtr _virtualCamera;
     private IntPtr _swDevice;
-    // Buffers + context handle handed to SwDeviceCreate stay rooted for the
-    // whole device lifetime and are freed only after SwDeviceClose in
-    // Cleanup. Freeing them in a finally right after the create call (the
-    // v1.0.3 crash build) left native code / a late callback touching freed
-    // memory -> AccessViolation that no managed catch can contain.
-    private readonly List<IntPtr> _swBuffers = new();
-    private GCHandle _swContextHandle;
+    private SwDeviceCreateCallback? _swCallback;
     private readonly ManualResetEventSlim _swCreated = new(false);
-    private volatile int _swCreateResult;
-    private readonly object _gate = new();
+    private int _swCreateResult;
     public string PathLabel { get; private set; } = "Media Foundation";
-    private volatile bool _isDeviceInterfacePresent;
-    public bool IsDeviceInterfacePresent { get => _isDeviceInterfacePresent; private set => _isDeviceInterfacePresent = value; }
+    public bool IsDeviceInterfacePresent { get; private set; }
     private bool _mfStarted;
     private bool _cameraStarted;
     private bool _disposed;
@@ -81,11 +72,6 @@ public sealed class MfVirtualCameraHost : IDisposable
 
     public void Start(DriverSetupService driverSetup)
     {
-      lock (_gate) { StartLocked(driverSetup); }
-    }
-
-    private void StartLocked(DriverSetupService driverSetup)
-    {
         if (_disposed || IsStarted) return;
         if (!driverSetup.IsMfVirtualCamRegistered())
         {
@@ -125,7 +111,6 @@ public sealed class MfVirtualCameraHost : IDisposable
             PathLabel = "Windows 11 (MFCreateVirtualCamera)";
             try
             {
-                CrashLog.Write("MfVirtualCamera", "Calling MFCreateVirtualCamera");
                 hr = MFCreateVirtualCamera(
                     TypeSoftwareCameraSource, LifetimeSession, AccessCurrentUser,
                     "SnapCam Camera", DriverSetupService.MfVirtualCamClsid,
@@ -147,9 +132,7 @@ public sealed class MfVirtualCameraHost : IDisposable
             }
 
             var start = GetVtableMethod<VirtualCameraStartDelegate>(_virtualCamera, SlotStart);
-            CrashLog.Write("MfVirtualCamera", "Calling IMFVirtualCamera::Start");
             hr = start(_virtualCamera, IntPtr.Zero);
-            CrashLog.Write("MfVirtualCamera", $"IMFVirtualCamera::Start returned HRESULT=0x{hr:X8}");
             if (hr < 0)
             {
                 CrashLog.Write("MfVirtualCamera",
@@ -227,14 +210,9 @@ public sealed class MfVirtualCameraHost : IDisposable
         // object can never be released twice.
         if (_swDevice != IntPtr.Zero)
         {
-            CrashLog.Write("MfVirtualCamera", "Calling SwDeviceClose");
             try { SwDeviceClose(_swDevice); } catch (Exception ex) { CrashLog.Write("MfVirtualCamera", "SwDeviceClose failed", ex); }
             _swDevice = IntPtr.Zero;
-            CrashLog.Write("MfVirtualCamera", "SwDeviceClose returned");
         }
-        foreach (IntPtr b in _swBuffers) Marshal.FreeHGlobal(b);
-        _swBuffers.Clear();
-        if (_swContextHandle.IsAllocated) _swContextHandle.Free();
         CleanupCameraOnly();
         if (_mfStarted)
         {
@@ -248,12 +226,9 @@ public sealed class MfVirtualCameraHost : IDisposable
     /// never Started again.</summary>
     public void Restart(DriverSetupService driverSetup)
     {
-        lock (_gate)
-        {
-            if (_disposed) return;
-            Cleanup();
-            StartLocked(driverSetup);
-        }
+        if (_disposed) return;
+        Cleanup();
+        Start(driverSetup);
     }
 
 
@@ -276,44 +251,13 @@ public sealed class MfVirtualCameraHost : IDisposable
     private const uint SwCapabilitiesSilentInstall = 0x2;
     private const uint DevPropTypeString = 0x12;
 
-    // swdevice.h: VOID WINAPI callback(HSWDEVICE, HRESULT, PVOID,
-    // PCWSTR pszDeviceInstanceId) -- FOUR arguments. The crash build
-    // declared three.
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void SwDeviceCreateCallback(
-        IntPtr device, int createResult, IntPtr context, IntPtr deviceInstanceId);
+    private delegate void SwDeviceCreateCallback(IntPtr device, int createResult, IntPtr context);
 
-    // Static delegate: rooted for the process lifetime, never GC'd while
-    // native code may still invoke it. Instance state travels via the
-    // GCHandle context, freed only after SwDeviceClose.
-    private static readonly SwDeviceCreateCallback s_swCallback = OnSwDeviceCreated;
-
-    private static void OnSwDeviceCreated(IntPtr device, int createResult, IntPtr context, IntPtr deviceInstanceId)
-    {
-        CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate callback HRESULT=0x{createResult:X8}");
-        if (context == IntPtr.Zero) return;
-        if (GCHandle.FromIntPtr(context).Target is MfVirtualCameraHost host)
-        {
-            host._swCreateResult = createResult;
-            host._swCreated.Set();
-        }
-    }
-
-    // swdevice.h SwDeviceCreate has NINE parameters:
-    //   (pCreateInfo, pszParentDeviceInstance, cPropertyCount, pProperties,
-    //    cInterfaceCount, pInterfaces, pCallback, pContext, phSwDevice)
-    // ROOT CAUSE of the 2026-12-29 crash build: the P/Invoke declared only
-    // eight, omitting pszParentDeviceInstance and swapping count/array
-    // order, so native code read the DEVPROPERTY pointer as a parent
-    // instance-id string, the interface array as properties, the callback
-    // thunk as interfaces, and the out-pointer from garbage stack ->
-    // AccessViolation ~1-2s after launch, UI frozen first because Start
-    // also ran on the UI thread.
     [DllImport("cfgmgr32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern int SwDeviceCreate(
-        IntPtr createInfo, IntPtr parentDeviceInstance,
-        uint propertyCount, IntPtr properties,
-        uint interfaceCount, IntPtr interfaces,
+        IntPtr createInfo, IntPtr properties, uint propertyCount,
+        IntPtr interfaces, uint interfaceCount,
         SwDeviceCreateCallback callback, IntPtr context, out IntPtr device);
 
     [DllImport("cfgmgr32.dll", ExactSpelling = true)]
@@ -322,8 +266,9 @@ public sealed class MfVirtualCameraHost : IDisposable
     private void StartSwDevice()
     {
         PathLabel = "مسیر دستگاه نرم‌افزاری (SwDevice / Frame Server)";
-        IntPtr Alloc(int bytes) { IntPtr p = Marshal.AllocHGlobal(bytes); _swBuffers.Add(p); return p; }
-        IntPtr AllocString(string v) { IntPtr p = Marshal.StringToHGlobalUni(v); _swBuffers.Add(p); return p; }
+        var buffers = new List<IntPtr>();
+        IntPtr Alloc(int bytes) { IntPtr p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        IntPtr AllocString(string v) { IntPtr p = Marshal.StringToHGlobalUni(v); buffers.Add(p); return p; }
         try
         {
             // SW_DEVICE_CREATE_INFO: ULONG cbSize; PCWSTR pszInstanceId;
@@ -380,12 +325,8 @@ public sealed class MfVirtualCameraHost : IDisposable
 
             _swCreated.Reset();
             _swCreateResult = unchecked((int)0x80004005); // E_FAIL until callback reports
-            if (_swContextHandle.IsAllocated) _swContextHandle.Free();
-            _swContextHandle = GCHandle.Alloc(this);
-            CrashLog.Write("MfVirtualCamera", "Calling SwDeviceCreate");
-            int hr = SwDeviceCreate(info, IntPtr.Zero, 1, friendly, 2, ifaces,
-                s_swCallback, GCHandle.ToIntPtr(_swContextHandle), out _swDevice);
-            CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate returned HRESULT=0x{hr:X8}");
+            _swCallback = (device, result, _) => { _swCreateResult = result; _swCreated.Set(); };
+            int hr = SwDeviceCreate(info, friendly, 1, ifaces, 2, _swCallback, IntPtr.Zero, out _swDevice);
             if (hr < 0 || _swDevice == IntPtr.Zero)
             {
                 LastError = $"SwDeviceCreate 0x{hr:X8}";
@@ -394,21 +335,7 @@ public sealed class MfVirtualCameraHost : IDisposable
                 Cleanup();
                 return;
             }
-            bool callbackArrived = _swCreated.Wait(TimeSpan.FromSeconds(10));
-            if (!callbackArrived)
-            {
-                // Native creation may still complete and invoke the callback
-                // later. Do NOT close/free anything here: buffers, context
-                // handle and device handle stay rooted until Cleanup/Dispose,
-                // so a late callback can never touch freed memory. Degrade
-                // to DirectShow-only; the app stays alive.
-                LastError = "SwDeviceCreate callback timeout";
-                CrashLog.Write("MfVirtualCamera",
-                    "SwDeviceCreate callback timeout after 10s; keeping buffers rooted, DirectShow-only");
-                LogMessage?.Invoke(this, "فعال‌سازی دستگاه دوربین مجازی پاسخ نداد؛ مسیر DirectShow فعال است.");
-                return;
-            }
-            if (_swCreateResult < 0)
+            if (!_swCreated.Wait(TimeSpan.FromSeconds(10)) || _swCreateResult < 0)
             {
                 LastError = $"SwDeviceCreate callback 0x{_swCreateResult:X8}";
                 CrashLog.Write("MfVirtualCamera", $"SwDeviceCreate callback failed HRESULT=0x{_swCreateResult:X8}");
@@ -431,17 +358,16 @@ public sealed class MfVirtualCameraHost : IDisposable
             LogMessage?.Invoke(this, $"خطای دوربین مجازی: {ex.Message}");
             Cleanup();
         }
-        // No finally-free: _swBuffers are freed in Cleanup after
-        // SwDeviceClose, never while native code may reference them.
+        finally
+        {
+            foreach (IntPtr b in buffers) Marshal.FreeHGlobal(b);
+        }
     }
 
     public void Dispose()
     {
-        lock (_gate)
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Cleanup();
-        }
+        if (_disposed) return;
+        _disposed = true;
+        Cleanup();
     }
 }

@@ -70,7 +70,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="نسخه فعلی" FontSize="12" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                 <Border Background="#FFFFFF" BorderBrush="{StaticResource NeutralBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8,3" Margin="0,0,8,0">
-                                    <TextBlock x:Name="CurrentVerChip" Text="v1.0.6" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="CurrentVerChip" Text="v1.0.7" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="SemiBold" />
                                 </Border>
                                 <TextBlock Text="←" FontSize="14" FontWeight="Bold" Foreground="{StaticResource EmeraldPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBlock Text="نسخه جدید" FontSize="12" Foreground="{StaticResource EmeraldDeepBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -138,7 +138,7 @@
                         <TextBlock Text="به‌روز است" FontSize="17" FontWeight="Bold" Foreground="{StaticResource EmeraldDeepBrush}" HorizontalAlignment="Center" />
                         <TextBlock x:Name="UpToDateText" FontSize="13.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,6,0,16">
                             <Run Text="شما از آخرین نسخه " />
-                            <Run x:Name="UpToDateVerRun" Text="(v1.0.6)" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" />
+                            <Run x:Name="UpToDateVerRun" Text="(v1.0.7)" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" />
                             <Run Text=" استفاده می‌کنید." />
                         </TextBlock>
                         <Button Style="{StaticResource MintButton}" Content="بررسی مجدد" Click="Recheck_Click" HorizontalAlignment="Center" />
