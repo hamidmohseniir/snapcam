@@ -6,6 +6,7 @@ namespace SnapCam.Windows.Views;
 public partial class DriverStatusView : System.Windows.Controls.UserControl
 {
     private readonly AppState _state;
+    private bool _repairInProgress;
 
     public DriverStatusView(AppState state)
     {
@@ -29,7 +30,7 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
         }
         else if (_state.MfVirtualCamera.IsStarted)
         {
-            MfStatusText.Text = $"فعال و ثبت‌شده — {_state.MfVirtualCamera.PathLabel}";
+            MfStatusText.Text = $"شروع‌شده و ثبت‌شده — {_state.MfVirtualCamera.PathLabel}";
             MfPill.Style = (Style)FindResource("ConnectedPill");
         }
         else
@@ -52,12 +53,24 @@ public partial class DriverStatusView : System.Windows.Controls.UserControl
 
     private async void RegisterDll_Click(object sender, RoutedEventArgs e)
     {
-        SummaryText.Text = "در حال تعمیر درایورها...";
-        var (ok, msg) = await _state.DriverSetup.RegisterVirtualCamElevatedAsync();
-        _state.AddLog(msg);
-        if (ok) _state.RestartMfVirtualCamera();
-        await RefreshAsync();
-        SummaryText.Text = msg;
+        if (_repairInProgress) return;
+        _repairInProgress = true;
+        var button = sender as System.Windows.Controls.Button;
+        if (button != null) button.IsEnabled = false;
+        try
+        {
+            SummaryText.Text = "در حال تعمیر درایورها...";
+            var (ok, msg) = await _state.DriverSetup.RegisterVirtualCamElevatedAsync();
+            _state.AddLog(msg);
+            if (ok) await _state.RestartMfVirtualCameraAsync();
+            await RefreshAsync();
+            SummaryText.Text = msg;
+        }
+        finally
+        {
+            _repairInProgress = false;
+            if (button != null) button.IsEnabled = true;
+        }
     }
 
     private async void AddFirewall_Click(object sender, RoutedEventArgs e)

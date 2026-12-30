@@ -223,11 +223,12 @@ public sealed class AppState : IDisposable
     }
 
     /// <summary>
-    /// Starts the Windows Camera / Media Foundation virtual camera.
-    /// Called only after the main window is shown, and fully fault-isolated:
-    /// any MF failure is logged and the app keeps running DirectShow-only.
+    /// Starts the Windows Camera / Media Foundation virtual camera on a
+    /// background thread. Called only after the main window is shown, and
+    /// fully fault-isolated: any MF failure is logged, the UI stays
+    /// responsive, and the app keeps running DirectShow-only.
     /// </summary>
-    public void StartMfVirtualCamera()
+    public Task StartMfVirtualCameraAsync() => Task.Run(() =>
     {
         try { MfVirtualCamera.Start(DriverSetup); }
         catch (Exception ex)
@@ -235,12 +236,13 @@ public sealed class AppState : IDisposable
             CrashLog.Write("MfVirtualCamera", "Start failed; DirectShow-only fallback", ex);
             AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
         }
-        RaiseStatusChanged();
-    }
+        finally { RaiseStatusChanged(); }
+    });
 
-    /// <summary>After driver repair: recreate the MF camera in-process
-    /// instead of telling the user to restart the app.</summary>
-    public void RestartMfVirtualCamera()
+    /// <summary>After driver repair: recreate the MF camera in-process on a
+    /// background thread instead of telling the user to restart the app or
+    /// freezing the driver page while native MF calls run.</summary>
+    public Task RestartMfVirtualCameraAsync() => Task.Run(() =>
     {
         try { MfVirtualCamera.Restart(DriverSetup); }
         catch (Exception ex)
@@ -248,8 +250,8 @@ public sealed class AppState : IDisposable
             CrashLog.Write("MfVirtualCamera", "Restart after repair failed", ex);
             AddLog($"خطای دوربین مجازی Windows Camera: {ex.Message}؛ مسیر DirectShow فعال است.");
         }
-        RaiseStatusChanged();
-    }
+        finally { RaiseStatusChanged(); }
+    });
 
     public void AddLog(string message)
     {
@@ -271,7 +273,11 @@ public sealed class AppState : IDisposable
         while (Logs.Count > 100) Logs.RemoveAt(Logs.Count - 1);
     }
 
-    public void RaiseStatusChanged() => StatusChanged?.Invoke(this, EventArgs.Empty);
+    public void RaiseStatusChanged()
+    {
+        try { StatusChanged?.Invoke(this, EventArgs.Empty); }
+        catch (Exception ex) { CrashLog.Write("AppState", "StatusChanged subscriber failed", ex); }
+    }
 
     public void Dispose()
     {

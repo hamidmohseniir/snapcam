@@ -37,7 +37,10 @@ public sealed class DriverSetupService
     {
         try
         {
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{VirtualCamClsid}\InprocServer32");
+            // HKLM explicitly: Registry.ClassesRoot is a merged view and an
+            // HKCU registration can look healthy while Frame Server (Local
+            // Service, session 0) cannot see it.
+            using var key = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Classes\CLSID\{VirtualCamClsid}\InprocServer32");
             string? path = key?.GetValue(null) as string;
             return string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
         }
@@ -81,7 +84,7 @@ public sealed class DriverSetupService
     {
         try
         {
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{MfVirtualCamClsid}\InprocServer32");
+            using var key = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Classes\CLSID\{MfVirtualCamClsid}\InprocServer32");
             string? path = key?.GetValue(null) as string;
             return string.IsNullOrWhiteSpace(path) ? null : path.Trim().Trim('"');
         }
@@ -107,25 +110,16 @@ public sealed class DriverSetupService
         catch { return false; }
     }
 
-    /// <summary>Version-based freshness: every rebuild changes DLL bytes,
-    /// so a hash check forced repair+UAC on every app update. Compare the
-    /// file version resource instead; DLLs without version info count as
-    /// matching when the registered path is correct (repair still copies
-    /// the bundled DLL over).</summary>
-    private static bool VersionsMatch(string a, string b)
-    {
-        try
-        {
-            string? va = FileVersionInfo.GetVersionInfo(a).FileVersion;
-            string? vb = FileVersionInfo.GetVersionInfo(b).FileVersion;
-            if (string.IsNullOrWhiteSpace(va) || string.IsNullOrWhiteSpace(vb)) return true;
-            return string.Equals(va.Trim(), vb.Trim(), StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return true; }
-    }
+    private readonly object _mfFreshnessGate = new();
+    private string? _mfFreshnessKey;
+    private bool _mfFreshnessResult;
 
     /// <summary>True only when the MF CLSID points at the ProgramData copy
-    /// and that copy's version matches the bundled DLL.</summary>
+    /// and that copy is byte-identical to the bundled DLL. Version-only
+    /// freshness is not enough: several different historical builds shared
+    /// one version number, so an old ProgramData DLL could be reported
+    /// healthy while Frame Server kept loading old code. The hash result is
+    /// cached by path/length/write-time so UI status refreshes stay cheap.</summary>
     public bool IsMfVirtualCamRegistered()
     {
         string? registered = RegisteredMfDllPath();
@@ -134,7 +128,26 @@ public sealed class DriverSetupService
                 StringComparison.OrdinalIgnoreCase))
             return false;
         string bundled = ResolveMfDllPath();
-        return !File.Exists(bundled) || VersionsMatch(bundled, registered);
+        if (!File.Exists(bundled)) return false;
+
+        try
+        {
+            var bundledInfo = new FileInfo(bundled);
+            var registeredInfo = new FileInfo(registered);
+            string key = string.Join("|",
+                NormalizePath(bundled), bundledInfo.Length, bundledInfo.LastWriteTimeUtc.Ticks,
+                NormalizePath(registered), registeredInfo.Length, registeredInfo.LastWriteTimeUtc.Ticks);
+            lock (_mfFreshnessGate)
+            {
+                if (string.Equals(_mfFreshnessKey, key, StringComparison.Ordinal))
+                    return _mfFreshnessResult;
+                bool identical = FilesIdentical(bundled, registered);
+                _mfFreshnessKey = key;
+                _mfFreshnessResult = identical;
+                return identical;
+            }
+        }
+        catch { return false; }
     }
 
     public bool NeedsDriverRepair() => !IsVirtualCamRegistered() || !IsMfVirtualCamRegistered();
@@ -184,17 +197,11 @@ public sealed class DriverSetupService
                 bat.AppendLine($"echo STEP^|MfCopy^|%errorlevel%>>\"{logPath}\"");
                 bat.AppendLine($"regsvr32 /s \"{mfInstalled}\"");
                 bat.AppendLine($"echo STEP^|MfRegister^|%errorlevel%>>\"{logPath}\"");
-                // Windows 10 Frame Server path: device-interface parameters
-                // pointing at our IMFActivate CLSID (CustomCaptureSourceClsid).
-                // Non-fatal step; runtime SwDeviceCreate creates the device.
-                foreach (string ifaceGuid in new[]
-                    { "{65E8773D-8F56-4617-9374-6A4C9C9E1F0E}", "{E5323777-F976-4F5B-9B55-B94699C46E44}" })
-                {
-                    string devParams = $@"HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses\{ifaceGuid}\##?#ROOT#MEDIA#SnapCamCamera#{ifaceGuid}\#\Device Parameters";
-                    bat.AppendLine($"reg add \"{devParams}\" /v FriendlyName /t REG_SZ /d \"SnapCam Camera\" /f >nul 2>&1");
-                    bat.AppendLine($"reg add \"{devParams}\" /v CustomCaptureSourceClsid /t REG_SZ /d \"{MfVirtualCamClsid}\" /f >nul 2>&1");
-                }
-                bat.AppendLine($"echo STEP^|MfDeviceInterface^|%errorlevel%>>\"{logPath}\"");
+                // No hand-written DeviceClasses keys: the rolled-back code
+                // guessed a device instance path and used a wrong capture
+                // GUID. MFCreateVirtualCamera owns device registration on
+                // Windows 11; a Windows 10 Frame Server camera would need a
+                // real stub-driver package, not guessed registry entries.
             }
             await File.WriteAllTextAsync(batPath, bat.ToString(), ct);
 
@@ -228,12 +235,15 @@ public sealed class DriverSetupService
             {
                 report.Add(StepFa("MfCopy", "کپی DLL مدیافاندیشن به ProgramData"));
                 report.Add(StepFa("MfRegister", "ثبت Media Foundation"));
-                report.Add(StepFa("MfDeviceInterface", "رابط دستگاه Windows Camera"));
+            }
+            else
+            {
+                report.Add("DLL مدیافاندیشن همراه برنامه پیدا نشد");
             }
             string stepsText = string.Join("؛ ", report);
 
             bool dsOk = IsVirtualCamRegistered();
-            bool mfOk = !hasMf || IsMfVirtualCamRegistered();
+            bool mfOk = hasMf && IsMfVirtualCamRegistered();
             if (dsOk && mfOk)
                 return (true, $"تعمیر درایور انجام شد ({stepsText}).");
             return (false,

@@ -25,8 +25,10 @@ target_compile_definitions(SnapCamMfVirtualCam PRIVATE
 
 if(MSVC)
     target_compile_options(SnapCamMfVirtualCam PRIVATE /W4 /permissive- /EHsc /utf-8)
+    # Static CRT: Frame Server loads this DLL as Local Service; it must not
+    # depend on a VC++ redistributable that an ordinary user's PC may lack.
     set_property(TARGET SnapCamMfVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 target_link_libraries(SnapCamMfVirtualCam PRIVATE

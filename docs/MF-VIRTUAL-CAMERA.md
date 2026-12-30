@@ -1,5 +1,16 @@
 # Media Foundation Virtual Camera — implemented in v1.0.2
 
+## Windows 1.0.8 step
+1.0.8 is a deliberately narrow step from the 1.0.7 rollback state. It
+removes the invalid SwDevice fallback, moves MF start/restart off the UI
+thread, uses Stop + Remove cleanup with one logged `MF_E_SHUTDOWN`
+remove/recreate/start recovery attempt, checks HKLM registration plus
+SHA-256 identity of the ProgramData MF DLL, and static-links the CRT in
+both native DLLs. It does not change Android or the MF media-source
+contract yet. Acceptance still requires live phone image evidence in
+Windows Camera, OBS and Chrome plus driver-page status and `crash.log`
+HRESULTs from the real Windows machine.
+
 ## Why
 DirectShow-only registration is invisible to Windows Camera and other Media
 Foundation apps. v1.0.2 adds a real MF virtual camera alongside DirectShow.

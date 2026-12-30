@@ -47,11 +47,19 @@ public partial class MainWindow : Window
     private void UpdateHeaderStatus()
     {
         SidebarCameraName.Text = _state.Settings.VirtualCameraName;
-        bool registered = _state.DriverSetup.IsVirtualCamRegistered() && _state.DriverSetup.IsMfVirtualCamRegistered();
-        VirtualCamPill.Style = (Style)FindResource(registered ? "ConnectedPill" : "ErrorPill");
-        VirtualCamDot.Fill = (System.Windows.Media.Brush)FindResource(registered ? "StatusConnectedBrush" : "StatusErrorBrush");
-        VirtualCamPillText.Text = registered ? "دوربین مجازی فعال" : "دوربین مجازی نیاز به تعمیر";
-        VirtualCamPillText.Foreground = (System.Windows.Media.Brush)FindResource(registered ? "EmeraldDeepBrush" : "StatusErrorBrush");
+        bool directShowRegistered = _state.DriverSetup.IsVirtualCamRegistered();
+        bool mfRegistered = _state.DriverSetup.IsMfVirtualCamRegistered();
+        bool mfStarted = _state.MfVirtualCamera.IsStarted;
+        bool directShowOnly = directShowRegistered && _state.MfVirtualCamera.IsApiAvailable == false;
+        bool ready = directShowRegistered && mfRegistered && mfStarted;
+        bool waiting = directShowRegistered && mfRegistered && !mfStarted && !directShowOnly;
+        VirtualCamPill.Style = (Style)FindResource(ready || directShowOnly ? "ConnectedPill" : waiting ? "WaitingPill" : "ErrorPill");
+        VirtualCamDot.Fill = (System.Windows.Media.Brush)FindResource(ready || directShowOnly ? "StatusConnectedBrush" : waiting ? "StatusWaitingBrush" : "StatusErrorBrush");
+        VirtualCamPillText.Text = ready ? "دوربین مجازی شروع‌شده"
+            : directShowOnly ? "فقط DirectShow فعال است"
+            : waiting ? "دوربین مجازی ثبت‌شده، فعال‌سازی ناموفق یا در انتظار"
+            : "دوربین مجازی نیاز به تعمیر";
+        VirtualCamPillText.Foreground = (System.Windows.Media.Brush)FindResource(ready || directShowOnly ? "EmeraldDeepBrush" : waiting ? "StatusWaitingBrush" : "StatusErrorBrush");
         if (_state.IsPhoneConnected)
         {
             ConnectionPill.Style = (Style)FindResource("ConnectedPill");

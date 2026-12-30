@@ -24,7 +24,7 @@
                         <TextBlock Text="اسنپ‌کم — " FontSize="19" FontWeight="Bold" />
                         <TextBlock Text="SnapCam" FlowDirection="LeftToRight" FontSize="19" FontWeight="Bold" Margin="0,0,10,0" />
                         <Border Background="{StaticResource MintTintBrush}" BorderBrush="{StaticResource EmeraldBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="VersionBadgeText" Text="v1.0.7" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource EmeraldPrimaryBrush}" />
+                            <TextBlock x:Name="VersionBadgeText" Text="v1.0.8" FlowDirection="LeftToRight" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource EmeraldPrimaryBrush}" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="تبدیل دوربین گوشی اندروید به وب‌کم مجازی استاندارد ویندوز" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,4" />

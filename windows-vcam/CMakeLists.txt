@@ -27,8 +27,10 @@ if(MSVC)
         /EHsc
         /utf-8
     )
+    # Static CRT: the bundle ships no VC++ redistributable, and this DLL is
+    # loaded into other processes that may not have the matching runtime.
     set_property(TARGET SnapCamVirtualCam PROPERTY
-        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
     )
 endif()
 
